@@ -979,13 +979,13 @@ $('#dreview').addEventListener('click',e=>{
   if(e.target.id==='dclear'){dpend=[];$('#dreview').innerHTML=''}
   if(e.target.id==='daddAll'){const n=addEntries(dpend.filter(p=>p.on),$('#dmeal').value,dday);dpend=[];$('#dreview').innerHTML='';$('#dmsg').className='msg';$('#dmsg').textContent=`已記錄 ${n} 樣到 ${dLabel(dday)} 的${$('#dmeal').value}`}
 });
-$('#dparse').addEventListener('click',e=>{const t=$('#dtext').value.trim();if(!t)return;if(!aiOn()){showDReview(localKcal(t));$('#dtext').value='';return}busy(e.target,$('#dmsg'),async()=>{const r=await ask(`估算使用者這一餐吃的食物熱量與營養素。\n使用者輸入：\n"""${t}"""\n${KCAL_RULE}`);showDReview(r);$('#dtext').value=''})});
+$('#dparse').addEventListener('click',e=>{const t=$('#dtext').value.trim();if(!t)return;if(!aiOn()){$('#dmsg').className='msg';$('#dmsg').textContent='';showDReview(localKcal(t));$('#dtext').value='';return}busy(e.target,$('#dmsg'),async()=>{const r=await ask(`估算使用者這一餐吃的食物熱量與營養素。\n使用者輸入：\n"""${t}"""\n${KCAL_RULE}`);showDReview(r);$('#dtext').value=''})});
 const QUICK={'正餐':['白飯','滷肉飯','雞腿便當','炒飯','牛肉麵','水餃','燙青菜','滷蛋'],'早餐':['蛋餅','飯糰','吐司','蘿蔔糕','無糖豆漿','奶茶'],'夜市小吃':['香腸','糯米腸','大腸包小腸','鹹豬肉','雞排','鹽酥雞','蚵仔煎','臭豆腐','滷味','蔥油餅','胡椒餅','烤玉米','豬血糕','甜不辣','麵線','珍珠奶茶'],'點心水果':['豆花','剉冰','香蕉','蘋果','餅乾','洋芋片']};
 $('#dquick').innerHTML=Object.entries(QUICK).map(([k,v])=>`<div class="qk"><b>${k}</b>${v.map(x=>`<button type="button" class="btn small ghost" data-food="${x}">${x}</button>`).join('')}</div>`).join('');
 $('#dquick').addEventListener('click',e=>{const b=e.target.closest('[data-food]');if(!b)return;const t=$('#dtext');t.value=(t.value.trim()?t.value.trim().replace(/[、，,]$/,'')+'、':'')+b.dataset.food;});
 const onDietPhotos=async e=>{
   const files=[...e.target.files].slice(0,3);e.target.value='';if(!files.length)return;
-  if(!aiOn()){$('#dmsg').className='msg err';$('#dmsg').textContent='拍照估熱量需要 AI（在「我的冰箱」最下面的設定開啟，Gemini 有免費額度）。沒有 AI 也可以：在下面打字，或直接點常見食物，例如「香腸、糯米腸、洋蔥」。';$('#dtext').focus();return}
+  if(!aiOn()){$('#dmsg').className='msg err';$('#dmsg').textContent='拍照估熱量需要 AI（在「我的冰箱」最下面的設定開啟，Gemini 有免費額度）。沒有 AI 也可以：在上面的「或打字」輸入，或點「點選常見食物」，例如「香腸、糯米腸、洋蔥」。';$('#dtext').focus();return}
   const lab=e.target.closest('.drop').querySelector('b'),old=lab.textContent;lab.textContent='AI 估算中…';$('#dmsg').className='msg';$('#dmsg').textContent='';
   try{
     const ai=await aiP;
@@ -1212,16 +1212,42 @@ function localParseFridge(t){
 }
 const findFood=n=>{n=n.trim();return FOODS.find(f=>f[0]===n||f[1].split('|').includes(n))||FOODS.filter(f=>[f[0],...f[1].split('|')].some(a=>a&&a.length>=2&&n.includes(a))).sort((a,b)=>b[0].length-a[0].length)[0]};
 const KGUESS=[[/炸|酥/,'炸物',400,15,30,24],[/腸/,'香腸類',300,10,25,18],[/飯|丼/,'飯類',500,15,75,14],[/麵|粉/,'麵類',450,15,65,13],[/餅|包|堡|吐司|麵包/,'餅類點心',350,9,45,14],[/糕|粿/,'米糕類',300,6,50,8],[/湯|羹/,'湯類',150,6,12,7],[/串|烤|排|肉/,'烤肉類',300,20,8,20],[/冰|甜|糖|豆花/,'甜點',300,4,60,5],[/茶|奶|飲|汁|咖啡|拿鐵/,'飲料',200,3,35,5],[/蛋/,'蛋類',90,7,1,6],[/菜|蔬/,'青菜',60,2,6,3]];
+// 每一份大約多少 g 或 ml：先看份量文字裡寫的數字，沒寫就照容器估。
+function portionBase(fd){
+  const t=fd[2],m=t.match(/(\d+(?:\.\d+)?)\s*(ml|g)/);
+  if(m)return m[2]==='ml'?{ml:num(m[1])}:{g:num(m[1])};
+  const n=num((t.match(/^(\d+(?:\.\d+)?)/)||[])[1])||(/^半/.test(t)?0.5:1);
+  const per=/杯/.test(t)?{ml:250}:/罐/.test(t)?{ml:330}:/瓶/.test(t)?{ml:600}:/碗/.test(t)?{g:250}:/盤/.test(t)?{g:350}:/便當|個/.test(t)?{g:120}:/片/.test(t)?{g:60}:/顆/.test(t)?{g:60}:/根|條|支/.test(t)?{g:120}:/串/.test(t)?{g:100}:/盒/.test(t)?{g:300}:{g:200};
+  const drink=/豆漿|奶|茶|咖啡|可樂|汽水|果汁|啤酒|湯|飲|拿鐵|愛玉/.test(fd[0]+fd[1]);
+  if(drink&&per.g)return{ml:per.g*n};
+  return per.ml?{ml:per.ml*n}:{g:per.g*n};
+}
 function localKcal(t){
   const items=[];
-  for(const ch of t.split(/[\n,，、；;和跟+\s]+/).map(s=>s.trim()).filter(Boolean)){
-    let q=1,s=ch;
-    const qm=s.match(/^(\d+(?:\.\d+)?|半|一|兩|二|三|四|五)\s*(碗|顆|個|片|份|杯|盤|根|支|條|塊|罐|包|球|串)?/);
-    if(qm&&qm[0]){q=QN[qm[1]]??num(qm[1]);s=s.slice(qm[0].length)}
-    if(/半/.test(s)&&!qm){q=0.5}
-    if(/大杯|大碗|大份/.test(ch))q*=1.3;if(/小杯|小碗|小份/.test(ch))q*=0.7;
-    const fd=findFood(s.replace(/^(大|小|中)(杯|碗|份)?/,''));
-    if(fd)items.push({name:ch,amount:`${q===1?'':q+' × '}${fd[2]}`,kcal:Math.round(fd[3]*q),protein:Math.round(fd[4]*q),carbs:Math.round(fd[5]*q),fat:Math.round(fd[6]*q)});
+  t=t.replace(/(\d)\s+(?=[^\d\s,，、；;])/g,'$1');
+  const toks=t.split(/[\n,，、；;和跟+]+/).flatMap(seg=>{const w=seg.trim().split(/\s+/).filter(Boolean),out=[];const isM=x=>/^(\d+(?:\.\d+)?|半|一|兩|二|三|四|五)\s*(ml|cc|c\.c\.|毫升|公升|l|kg|公斤|g|公克|克|碗|顆|個|片|份|杯|盤|根|支|條|塊|罐|包|球|串|瓶)?$/i.test(x);
+    for(let i=0;i<w.length;i++){if(isM(w[i])&&i+1<w.length){w[i+1]=w[i]+w[i+1];continue}if(isM(w[i])&&out.length){out[out.length-1]+=w[i];continue}out.push(w[i])}return out});
+  for(const ch of toks){
+    let q=1,s=ch,meas=null,cu='';
+    // 先找有單位的份量：500cc、250 ml、1.5 公升、150g、半斤…（數字在前或在後都可以）
+    const um=s.match(/(\d+(?:\.\d+)?)\s*(ml|mL|ML|cc|CC|c\.c\.|毫升|公升|L|l|kg|KG|公斤|g|G|公克|克)/);
+    if(um){const v=num(um[1]),u=um[2].toLowerCase();meas=/ml|cc|c\.c\.|毫升/.test(u)?{ml:v}:/公升|^l$/.test(u)?{ml:v*1000}:/kg|公斤/.test(u)?{g:v*1000}:{g:v};s=s.replace(um[0],'')}
+    else{
+      const qm=s.match(/^(\d+(?:\.\d+)?|半|一|兩|二|三|四|五|六|七|八|九|十)\s*(碗|顆|個|片|份|杯|盤|根|支|條|塊|罐|包|球|串|瓶|匙|口)?/);
+      if(qm&&qm[0]){q=QN[qm[1]]??num(qm[1]);cu=qm[2]||'';s=s.slice(qm[0].length)}
+      else if(/半/.test(s))q=0.5;
+      // 沒寫單位的大數字（例如「500無糖豆漿」）：飲料當 ml，其他當 g
+      if(q>=20&&!cu){meas={big:q};q=1}
+    }
+    const big=/大杯|大碗|大份/.test(ch),small=/小杯|小碗|小份/.test(ch);
+    const fd=findFood(s)||findFood(s.replace(/^(大|小|中)(杯|碗|份)?/,''));
+    if(fd&&meas){const b=portionBase(fd);let amt;
+      if(meas.big)amt=b.ml?{ml:meas.big}:{g:meas.big};else amt=meas;
+      const have=amt.ml??amt.g,base=amt.ml!=null?(b.ml??b.g):(b.g??b.ml);q*=have/base;}
+    if(fd&&!meas){if(big&&!/大/.test(fd[2]))q*=1.3;if(small&&!/小/.test(fd[2]))q*=0.7}else if(!fd){if(big)q*=1.3;if(small)q*=0.7}
+    if(fd&&cu&&!meas){const pm=fd[2].match(/^(\d+)\s*(\S)/);if(pm&&pm[2]===cu&&num(pm[1])>1)q/=num(pm[1])}
+    if(fd)q=Math.min(q,20);
+    if(fd)items.push({name:ch,amount:`${q===1?'':(Math.round(q*10)/10)+' × '}${fd[2]}`,kcal:Math.round(fd[3]*q),protein:Math.round(fd[4]*q),carbs:Math.round(fd[5]*q),fat:Math.round(fd[6]*q)});
     else{const g=KGUESS.find(([re])=>re.test(s));
       if(g)items.push({name:ch,amount:`熱量表裡沒有，先照「${g[1]}」大約估，可以自己改`,kcal:Math.round(g[2]*q),protein:Math.round(g[3]*q),carbs:Math.round(g[4]*q),fat:Math.round(g[5]*q),guess:1});
       else items.push({name:ch,amount:'熱量表裡查不到，請自己填大卡（可以看包裝或店家標示）',kcal:0,protein:0,carbs:0,fat:0});}
