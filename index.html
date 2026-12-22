@@ -278,6 +278,7 @@ td input,td select{padding:6px 8px;min-height:38px}
           <select id="aimodel"></select>
           <p class="note" id="aihint"></p>
           <p class="note" id="aikeys"></p>
+          <p class="note" id="aiusage" style="white-space:pre-line"></p>
           <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="aiauto" checked> 這家 AI 忙碌或額度用完時，自動改用其他有填金鑰的 AI</label>
           <p class="note">金鑰只存在這支手機，直接送到你選的 AI 公司，不會經過其他伺服器。費用按用量算在你自己的帳戶。不要在別人的手機上填。</p>
         </div>
@@ -576,7 +577,7 @@ async function askClaude(prompt,images,model,key){
       if(e instanceof Anthropic.AuthenticationError)throw{message:'Claude 的 API 金鑰無效，請到設定檢查。'};
       if(e instanceof Anthropic.PermissionDeniedError)throw{message:'這組 Claude 金鑰沒有使用這個模型的權限，可以在設定換一個模型。'};
       if(e instanceof Anthropic.RateLimitError)throw{busy:true,status:429,message:'Claude 使用太頻繁'};
-      if(e instanceof Anthropic.BadRequestError){if(/credit|balance/i.test(e.message))throw{quota:true,message:'Claude API 帳戶的額度用完了，請到 platform.claude.com 儲值。'};throw{message:'AI 請求有問題：'+e.message}}
+      if(e instanceof Anthropic.BadRequestError){if(/credit|balance/i.test(e.message))throw{quota:'billing',message:'Claude API 帳戶的額度用完了，請到 platform.claude.com 儲值。'};throw{message:'AI 請求有問題：'+e.message}}
       if(e instanceof Anthropic.APIConnectionError)throw{busy:navigator.onLine,message:'連不到 Claude API，請檢查網路後再試一次。'};
       if(e instanceof Anthropic.APIError)throw{busy:e.status>=500||e.status===408,status:e.status,message:`Claude 暫時有問題（${e.status}），請稍後再試。`};
       throw e;
@@ -602,8 +603,17 @@ async function httpJson(url,init,who){
   if(res.ok)return body;
   const msg=String(body?.error?.message||'');
   if(res.status===401||res.status===403||/API key not valid|invalid.*key/i.test(msg))throw{message:`${who} 的 API 金鑰無效，或沒有使用這個模型的權限，請到設定檢查。`};
-  if(res.status===429&&/quota|billing|insufficient/i.test(msg))throw{quota:true,message:`${who} 的免費額度或餘額用完了，可以明天再試，或到 ${who} 後台儲值。`};
-  if(res.status===429||res.status===408||res.status>=500||/overloaded|high demand|unavailable/i.test(msg))throw{busy:true,status:res.status,message:`${who} 現在太忙（${res.status}）`};
+  if(res.status===429){
+    // 分辨「每日額度用完」和「短時間按太快」：Gemini 會附上 QuotaFailure（PerDay / PerMinute）和 RetryInfo
+    const det=body?.error?.details||[],ids=det.flatMap(d=>(d.violations||[]).map(v=>v.quotaId||'')).join(' ');
+    const rd=det.find(d=>d.retryDelay)?.retryDelay,sec=rd?parseFloat(rd):0;
+    const code=String(body?.error?.code||body?.error?.type||'');
+    const daily=/PerDay/i.test(ids),minute=/PerMinute/i.test(ids)&&!daily;
+    if(!daily&&/insufficient_quota|insufficient|credit balance/i.test(code+' '+msg))throw{quota:'billing',status:429,message:msg};
+    if(daily||(/quota/i.test(msg)&&!minute&&!(sec&&sec<120)))throw{quota:'daily',status:429,message:msg};
+    throw{busy:true,rate:true,status:429,wait:sec,message:`${who} 短時間內用太多次了`};
+  }
+  if(res.status===408||res.status>=500||/overloaded|high demand|unavailable/i.test(msg))throw{busy:true,status:res.status,message:`${who} 現在太忙（${res.status}）`};
   if(res.status===404)throw{message:`${who} 找不到這個模型，請到設定換一個模型。`};
   throw{message:`${who} 回覆錯誤（${res.status}）：${msg.slice(0,120)}`};
 }
@@ -621,6 +631,24 @@ async function askOpenAI(prompt,images,model=curModel(),key=curKey()){
   if(!text)throw{message:'AI 沒有回覆內容，請再試一次。'};
   return parseAiJson(text);
 }
+// 額度用完的提醒與本機使用次數（次數是這支手機自己記的，不是官方剩餘額度）
+const QUOTA_WHEN={gemini:'Google 的免費每日額度會在美國太平洋時間午夜重設（台灣時間下午 4 點，夏令時間是下午 3 點）。'};
+function quotaText(p,e){const n=PROV[p].name;
+  if(e.quota==='billing')return `${n} 帳戶的餘額或付費額度用完了，要到 ${n} 後台儲值或設定付款後才能繼續用。`;
+  return `${n} 今天的免費額度用完了。`+(QUOTA_WHEN[p]||'');}
+const quotaState=()=>ls.get('fs_aiquota',{});
+function quotaUntil(p,kind){
+  if(p==='gemini'&&kind==='daily'){try{const [h,m]=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',hour:'numeric',minute:'numeric',hourCycle:'h23'}).format(new Date()).split(':').map(Number);return Date.now()+((24-h)*60-m)*6e4}catch{}}
+  return Date.now()+36e5;// 其他情況一小時後再試試看
+}
+function markQuota(p,e){const q=quotaState();q[p]={t:Date.now(),until:quotaUntil(p,e.quota),kind:e.quota};ls.set('fs_aiquota',q);showUsage()}
+function clearQuota(p){const q=quotaState();if(q[p]){delete q[p];ls.set('fs_aiquota',q);showUsage()}}
+const quotaOut=p=>{const x=quotaState()[p];return !!x&&x.until>Date.now()};
+function countUse(p){const u=ls.get('fs_aiuse',{});if(u.day!==today()){u.day=today();u.n={}}u.n[p]=(u.n[p]||0)+1;ls.set('fs_aiuse',u);showUsage()}
+function showUsage(){const el=document.getElementById('aiusage');if(!el)return;const u=ls.get('fs_aiuse',{}),n=u.day===today()?u.n||{}:{};
+  const used=Object.keys(PROV).filter(p=>n[p]).map(p=>`${PROV[p].name} ${n[p]} 次`);
+  const out=Object.keys(PROV).filter(quotaOut).map(p=>`⚠️ ${quotaText(p,{quota:quotaState()[p].kind})}`);
+  el.textContent=(used.length?`今天在這支手機用了 AI：${used.join('、')}。`:'今天還沒用過 AI。')+'（這是這支手機自己記的次數，不是 AI 公司的剩餘額度。）'+(out.length?'\n'+out.join('\n'):'')}
 // 同一家：同一個模型等一下再試，還是不行就換同一家的其他模型
 async function runProv(p,prompt,images){
   const fn=p==='gemini'?askGemini:p==='openai'?askOpenAI:askClaude,who=PROV[p].name,key=keyOf(p);
@@ -629,10 +657,10 @@ async function runProv(p,prompt,images){
   for(let i=0;i<models.length;i++)for(const wait of(p==='claude'?[0]:[0,2000,5000])){
     if(wait){aiStatus(`${who} 有點忙，${wait/1000} 秒後自動再試…`);await new Promise(r=>setTimeout(r,wait))}
     else if(i>0)aiStatus(`${who} 有點忙，改用 ${PROV[p].models.find(x=>x[0]===models[i])[1]} 試試…`);
-    try{return await fn(prompt,images,models[i],key)}
-    catch(e){if(!e?.busy)throw e;last=e}
+    try{const r=await fn(prompt,images,models[i],key);countUse(p);clearQuota(p);return r}
+    catch(e){if(e?.quota){markQuota(p,e);throw e}if(!e?.busy)throw e;last=e;if(e.rate&&e.wait>wait/1000&&e.wait<=20){aiStatus(`${who} 短時間內用太多次了，${Math.ceil(e.wait)} 秒後自動再試…`);await new Promise(r=>setTimeout(r,e.wait*1000))}}
   }
-  throw{busy:true,status:last?.status,message:`${who} 現在太忙，試了幾次都沒有成功（${last?.status||'連線問題'}）。這是 ${who} 那邊暫時塞車，不是你的金鑰有問題。等一兩分鐘再按「再試一次」就好，照片和文字都還在。`};
+  throw{busy:true,status:last?.status,message:last?.rate?`${who} 短時間內用太多次了（429），這不是額度用完。等一分鐘再按「再試一次」就好，照片和文字都還在。`:`${who} 現在太忙，試了幾次都沒有成功（${last?.status||'連線問題'}）。這是 ${who} 那邊暫時塞車，不是你的金鑰有問題，也不是額度用完。等一兩分鐘再按「再試一次」就好，照片和文字都還在。`};
 }
 const keyedProvs=()=>Object.keys(PROV).filter(p=>keyOf(p));
 ai.json=async function(prompt,opts={}){
@@ -641,18 +669,23 @@ ai.json=async function(prompt,opts={}){
   const images=opts.images||[];
   // 這一家忙碌或額度用完時，自動改用其他有填金鑰的 AI（只用使用者自己填的金鑰）
   const order=[prov(),...(settings.autoSwitch!==false?keyedProvs().filter(p=>p!==prov()):[])];
-  let first;
-  for(const p of order){
-    if(p!==prov())aiStatus(`${PROV[order[0]].name} 現在不能用，改用 ${PROV[p].name}…`);
-    try{const r=await runProv(p,prompt,images);aiStatus(p!==prov()?`這次是用 ${PROV[p].name} 回答的（費用算在你的 ${PROV[p].name} 帳戶）。`:'');return r}
-    catch(e){if(!(e?.busy||e?.quota))throw e;first=first||e}
+  // 今天已知額度用完的那家，有別家可用時先跳過
+  const tryOrder=order.length>1?[...order.filter(p=>!quotaOut(p)),...order.filter(quotaOut)]:order;
+  let first;const notes=order.filter(quotaOut).map(p=>quotaText(p,{quota:quotaState()[p].kind}));
+  for(const p of tryOrder){
+    if(p!==tryOrder[0]||p!==prov())aiStatus(`${notes.join('')}改用 ${PROV[p].name}…`);
+    try{const r=await runProv(p,prompt,images);
+      aiStatus(p!==prov()?`${notes.length?'⚠️ '+notes.join(''):`${PROV[prov()].name} 現在不能用，`}這次改用 ${PROV[p].name} 回答，費用算在你的 ${PROV[p].name} 帳戶。`:'',!!notes.length);return r}
+    catch(e){if(e?.quota){const t=quotaText(p,e);if(!notes.includes(t))notes.push(t);first=first||e;continue}if(!e?.busy)throw e;first=first||e}
   }
   aiStatus('');
-  if(order.length>1)throw{busy:true,message:`你填的 AI（${order.map(p=>PROV[p].name).join('、')}）現在都很忙或額度用完了。${first.message}`};
+  const alt='可以這樣做：換一家 AI（到「我的冰箱」最下面的設定填別家的金鑰）、用「用我手機上的 AI App 估」，或用打字讓內建熱量表估算。';
+  if(notes.length)throw{quota:true,busy:true,message:'⚠️ '+notes.join('')+(order.length>1?'其他有填金鑰的 AI 這次也沒有成功。':'')+alt};
+  if(order.length>1)throw{busy:true,message:`你填的 AI（${order.map(p=>PROV[p].name).join('、')}）現在都很忙。${first.message}`};
   throw first;
 };
 const aiP=Promise.resolve(ai);
-let aiStatusEl=null;const aiStatus=t=>{if(aiStatusEl){aiStatusEl.className='msg';aiStatusEl.textContent=t}};
+let aiStatusEl=null;const aiStatus=(t,warn)=>{if(aiStatusEl){aiStatusEl.className=warn?'msg err':'msg';aiStatusEl.textContent=t}};
 async function ask(prompt,opts={}){return ai.json(prompt,opts)}
 const errText=e=>e?.code==='rate_limited'?'AI 使用太頻繁，請稍等一下再試。':e?.code==='not_granted'?'需要允許這個頁面使用 Claude 才能用 AI 功能。':(e?.message||'AI 這次沒有回應成功，請再試一次。');
 async function busy(btn,msgEl,fn){
@@ -1015,7 +1048,7 @@ $('#dreview').addEventListener('click',e=>{
   if(e.target.id==='dclear'){dpend=[];$('#dreview').innerHTML=''}
   if(e.target.id==='daddAll'){const n=addEntries(dpend.filter(p=>p.on),$('#dmeal').value,dday);dpend=[];$('#dreview').innerHTML='';$('#dmsg').className='msg';$('#dmsg').textContent=`已記錄 ${n} 樣到 ${dLabel(dday)} 的${$('#dmeal').value}`}
 });
-$('#dparse').addEventListener('click',e=>{const t=$('#dtext').value.trim();if(!t)return;if(!aiOn()){$('#dmsg').className='msg';$('#dmsg').textContent='';showDReview(localKcal(t));$('#dtext').value='';return}busy(e.target,$('#dmsg'),async()=>{let r;try{r=await ask(`估算使用者這一餐吃的食物熱量與營養素。\n使用者輸入：\n"""${t}"""\n${KCAL_RULE}`)}catch(err){if(!err?.busy)throw err;r=localKcal(t);r.comment=`${PROV[prov()].name} 現在太忙，這次先用內建熱量表估算，數字一樣可以自己改。`+r.comment}showDReview(r);$('#dtext').value=''})});
+$('#dparse').addEventListener('click',e=>{const t=$('#dtext').value.trim();if(!t)return;if(!aiOn()){$('#dmsg').className='msg';$('#dmsg').textContent='';showDReview(localKcal(t));$('#dtext').value='';return}busy(e.target,$('#dmsg'),async()=>{let r;try{r=await ask(`估算使用者這一餐吃的食物熱量與營養素。\n使用者輸入：\n"""${t}"""\n${KCAL_RULE}`)}catch(err){if(!err?.busy&&!err?.quota)throw err;r=localKcal(t);r.comment=(err.quota?err.message.replace(/可以這樣做：.*$/,''):`${PROV[prov()].name} 現在太忙，`)+'這次先用內建熱量表估算，數字一樣可以自己改。'+r.comment}showDReview(r);$('#dtext').value=''})});
 const QUICK={'正餐':['白飯','滷肉飯','雞腿便當','炒飯','牛肉麵','水餃','燙青菜','滷蛋'],'早餐':['蛋餅','飯糰','吐司','蘿蔔糕','無糖豆漿','奶茶'],'夜市小吃':['香腸','糯米腸','大腸包小腸','鹹豬肉','雞排','鹽酥雞','蚵仔煎','臭豆腐','滷味','蔥油餅','胡椒餅','烤玉米','豬血糕','甜不辣','麵線','珍珠奶茶'],'點心水果':['豆花','剉冰','香蕉','蘋果','餅乾','洋芋片']};
 $('#dquick').innerHTML=Object.entries(QUICK).map(([k,v])=>`<div class="qk"><b>${k}</b>${v.map(x=>`<button type="button" class="btn small ghost" data-food="${x}">${x}</button>`).join('')}</div>`).join('');
 $('#dquick').addEventListener('click',e=>{const b=e.target.closest('[data-food]');if(!b)return;const t=$('#dtext');t.value=(t.value.trim()?t.value.trim().replace(/[、，,]$/,'')+'、':'')+b.dataset.food;});
@@ -1379,7 +1412,7 @@ $('#useai').checked=!!settings.useAi;syncAiBox();
 $('#useai').addEventListener('change',()=>{settings.useAi=$('#useai').checked;saveS();syncAiBox()});
 $('#aiprov').addEventListener('change',()=>{settings.prov=$('#aiprov').value;saveS();syncAiBox()});
 $('#apikey').addEventListener('change',()=>{settings.keys={...(settings.keys||{}),[prov()]:$('#apikey').value.trim()};saveS();syncAiBox()});
-$('#aiauto').checked=settings.autoSwitch!==false;$('#aiauto').addEventListener('change',()=>{settings.autoSwitch=$('#aiauto').checked;saveS()});
+showUsage();$('#aiauto').checked=settings.autoSwitch!==false;$('#aiauto').addEventListener('change',()=>{settings.autoSwitch=$('#aiauto').checked;saveS()});
 $('#aimodel').addEventListener('change',()=>{settings.models={...(settings.models||{}),[prov()]:$('#aimodel').value};saveS()});
 const BK=['fs_items','fs_stats','fs_logs','fs_diet','fs_care','fs_clogs'];
 $('#bkdown').addEventListener('click',()=>{
