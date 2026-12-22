@@ -277,6 +277,8 @@ td input,td select{padding:6px 8px;min-height:38px}
           <label for="aimodel">模型</label>
           <select id="aimodel"></select>
           <p class="note" id="aihint"></p>
+          <p class="note" id="aikeys"></p>
+          <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="aiauto" checked> 這家 AI 忙碌或額度用完時，自動改用其他有填金鑰的 AI</label>
           <p class="note">金鑰只存在這支手機，直接送到你選的 AI 公司，不會經過其他伺服器。費用按用量算在你自己的帳戶。不要在別人的手機上填。</p>
         </div>
         <h3 style="margin-top:16px">備份資料</h3>
@@ -421,6 +423,16 @@ td input,td select{padding:6px 8px;min-height:38px}
           <label class="drop cam" for="dcam"><input type="file" id="dcam" accept="image/*" capture="environment"><svg viewBox="0 0 48 40" width="40" height="32" aria-hidden="true"><path d="M6 10h9l4-6h10l4 6h9a3 3 0 0 1 3 3v21a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V13a3 3 0 0 1 3-3z" fill="currentColor"/><circle cx="24" cy="23" r="9" fill="none" stroke="#fff" stroke-width="3"/></svg><b>拍這餐</b><span>AI 估算熱量</span></label>
           <label class="drop" for="dphoto"><input type="file" id="dphoto" accept="image/*" multiple><svg viewBox="0 0 48 40" width="40" height="32" aria-hidden="true"><rect x="3" y="5" width="42" height="31" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M8 31l11-12 8 8 5-5 9 9z" fill="currentColor"/><circle cx="34" cy="14" r="4" fill="currentColor"/></svg><b>選照片</b><span>最多 3 張</span></label>
         </div>
+        <details class="quick" id="byoapp"><summary>沒有金鑰？用我手機上的 AI App 估（Gemini、ChatGPT、Claude）</summary>
+          <p class="note">用你自己的 AI App 或訂閱（例如 Gemini Plus）估熱量，不用填金鑰。</p>
+          <p class="note"><b>1.</b> 選這餐的照片，再按「分享給 AI App」，在分享選單裡選 Gemini、ChatGPT 或 Claude。提示詞會同時複製好，如果 AI App 裡沒有出現文字，在輸入框長按「貼上」就好。</p>
+          <div class="btns"><label class="btn small ghost" for="shareimg" style="display:inline-flex;align-items:center">選照片<input type="file" id="shareimg" accept="image/*" hidden></label><button type="button" class="small" id="shareBtn" disabled>分享給 AI App</button><button type="button" class="small ghost" id="copyPrompt">只複製提示詞</button></div>
+          <p class="note" id="shareNote"></p>
+          <p class="note">分享選單裡找不到 AI App 時，可以自己打開 <a href="https://gemini.google.com/app" target="_blank" rel="noopener">Gemini</a>、<a href="https://chatgpt.com/" target="_blank" rel="noopener">ChatGPT</a> 或 <a href="https://claude.ai/new" target="_blank" rel="noopener">Claude</a>，上傳照片，再貼上提示詞。</p>
+          <label for="dpaste"><b>2.</b> 把 AI 的回答整段複製，貼在這裡</label>
+          <textarea id="dpaste" placeholder="把 AI App 的回答貼在這裡"></textarea>
+          <div class="btns"><button type="button" id="dpasteBtn">整理成熱量</button></div>
+        </details>
         <label for="dtext">或打字<button type="button" class="mic" data-mic="dtext" aria-label="用說的輸入">🎤 用說的</button></label>
         <textarea id="dtext" placeholder="半碗白飯、滷雞腿、燙青菜、無糖綠茶"></textarea>
         <details class="quick"><summary>點選常見食物</summary><div id="dquick" class="chips"></div></details>
@@ -549,87 +561,95 @@ const AI_SYSTEM='你是「冰箱拯救者」App 的助理，協助使用者管�
 let sdkP=null;
 const loadSdk=()=>sdkP??=import('https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.24.0/+esm').then(m=>m.default||m.Anthropic).catch(e=>{sdkP=null;throw{message:'AI 元件載入失敗，請確認有連上網路。'}});
 const parseAiJson=text=>{const t=text.trim().replace(/^```(?:json)?\s*/i,'').replace(/```$/,'');try{return JSON.parse(t)}catch{const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a>=0&&b>a)return JSON.parse(t.slice(a,b+1));throw{message:'AI 回覆格式不正確，請再試一次。'}}};
-let ai={
-  limits:async()=>({images:true}),
-  async json(prompt,opts={}){
-    if(!navigator.onLine)throw{message:'目前沒有網路，AI 功能要連上網路才能用。'};
+async function askClaude(prompt,images,model,key){
     const Anthropic=await loadSdk();
-    const client=new Anthropic({apiKey:curKey(),dangerouslyAllowBrowser:true});
+    const client=new Anthropic({apiKey:key,dangerouslyAllowBrowser:true});
     const content=[];
-    for(const b of opts.images||[])content.push({type:'image',source:{type:'base64',media_type:b.type||'image/jpeg',data:await toB64(b)}});
+    for(const b of images)content.push({type:'image',source:{type:'base64',media_type:b.type||'image/jpeg',data:await toB64(b)}});
     content.push({type:'text',text:prompt});
-    const model=curModel();
     const req={model,max_tokens:16000,system:AI_SYSTEM,messages:[{role:'user',content}],output_config:{effort:'medium'}};
     // 被安全機制拒答時，由伺服器自動改用適合的模型重試（Haiku 沒有這個功能）
     if(!model.startsWith('claude-haiku')){req.betas=['server-side-fallback-2026-07-01'];req.fallbacks='default'}
     let res;
     try{res=await client.beta.messages.create(req)}
     catch(e){
-      if(e instanceof Anthropic.AuthenticationError)throw{message:'API 金鑰無效，請到設定檢查。'};
-      if(e instanceof Anthropic.PermissionDeniedError)throw{message:'這組金鑰沒有使用這個模型的權限，可以在設定換一個模型。'};
-      if(e instanceof Anthropic.RateLimitError)throw{code:'rate_limited'};
-      if(e instanceof Anthropic.BadRequestError)throw{message:/credit/i.test(e.message)?'Claude API 帳戶的額度用完了，請到 platform.claude.com 儲值。':'AI 請求有問題：'+e.message};
-      if(e instanceof Anthropic.APIConnectionError)throw{message:'連不到 Claude API，請檢查網路後再試一次。'};
-      if(e instanceof Anthropic.APIError)throw{message:`AI 服務暫時有問題（${e.status}），請稍後再試。`};
+      if(e instanceof Anthropic.AuthenticationError)throw{message:'Claude 的 API 金鑰無效，請到設定檢查。'};
+      if(e instanceof Anthropic.PermissionDeniedError)throw{message:'這組 Claude 金鑰沒有使用這個模型的權限，可以在設定換一個模型。'};
+      if(e instanceof Anthropic.RateLimitError)throw{busy:true,status:429,message:'Claude 使用太頻繁'};
+      if(e instanceof Anthropic.BadRequestError){if(/credit|balance/i.test(e.message))throw{quota:true,message:'Claude API 帳戶的額度用完了，請到 platform.claude.com 儲值。'};throw{message:'AI 請求有問題：'+e.message}}
+      if(e instanceof Anthropic.APIConnectionError)throw{busy:navigator.onLine,message:'連不到 Claude API，請檢查網路後再試一次。'};
+      if(e instanceof Anthropic.APIError)throw{busy:e.status>=500||e.status===408,status:e.status,message:`Claude 暫時有問題（${e.status}），請稍後再試。`};
       throw e;
     }
     if(res.stop_reason==='refusal')throw{message:'AI 無法處理這個請求，請換個說法再試。'};
     if(res.stop_reason==='max_tokens')throw{message:'AI 回覆太長被截斷了，請減少一次要處理的內容。'};
     return parseAiJson(res.content.filter(b=>b.type==='text').map(b=>b.text).join(''));
-  }
-};
+}
+let ai={limits:async()=>({images:true})};
 const PROV={
   claude:{name:'Claude',ph:'sk-ant-…',hint:'到 platform.claude.com 申請金鑰，按用量付費。',models:[['claude-opus-5-6','Claude Opus 5.6（最聰明）'],['claude-sonnet-5-6','Claude Sonnet 5.6（比較省）'],['claude-haiku-5-5','Claude Haiku 5.5（最便宜）']]},
   gemini:{name:'Gemini',ph:'AIza…',hint:'到 aistudio.google.com/apikey 申請金鑰。Google AI Studio 有免費額度（每天次數有限制，以 Google 公告為準），用完才需要付費。',models:[['gemini-3.8-flash','Gemini 3.8 Flash（推薦）'],['gemini-3.5-flash-lite','Gemini 3.5 Flash-Lite（最便宜）']]},
   openai:{name:'OpenAI',ph:'sk-…',hint:'到 platform.openai.com 申請金鑰，按用量付費。',models:[['gpt-6.1-terra','GPT-6.1 Terra（快又省）'],['gpt-6.3-astra','GPT-6.3 Astra（最聰明）'],['gpt-6-luna','GPT-6 Luna（最便宜）']]}
 };
 const prov=()=>PROV[settings.prov]?settings.prov:'claude';
-const curKey=()=>(settings.keys||{})[prov()]||(prov()==='claude'?settings.key||'':'');
-const curModel=()=>{const m=(settings.models||{})[prov()];return PROV[prov()].models.some(x=>x[0]===m)?m:PROV[prov()].models[0][0]};
+const keyOf=p=>(settings.keys||{})[p]||(p==='claude'?settings.key||'':'');
+const modelOf=p=>{const m=(settings.models||{})[p];return PROV[p].models.some(x=>x[0]===m)?m:PROV[p].models[0][0]};
+const curKey=()=>keyOf(prov());
+const curModel=()=>modelOf(prov());
 async function httpJson(url,init,who){
   let res;try{res=await fetch(url,init)}catch(e){throw{busy:navigator.onLine,message:`連不到 ${who}，請檢查網路後再試一次。`}}
   const body=await res.json().catch(()=>({}));
   if(res.ok)return body;
   const msg=String(body?.error?.message||'');
   if(res.status===401||res.status===403||/API key not valid|invalid.*key/i.test(msg))throw{message:`${who} 的 API 金鑰無效，或沒有使用這個模型的權限，請到設定檢查。`};
-  if(res.status===429&&/quota|billing|insufficient/i.test(msg))throw{message:`${who} 的免費額度或餘額用完了，可以明天再試，或到 ${who} 後台儲值。`};
+  if(res.status===429&&/quota|billing|insufficient/i.test(msg))throw{quota:true,message:`${who} 的免費額度或餘額用完了，可以明天再試，或到 ${who} 後台儲值。`};
   if(res.status===429||res.status===408||res.status>=500||/overloaded|high demand|unavailable/i.test(msg))throw{busy:true,status:res.status,message:`${who} 現在太忙（${res.status}）`};
   if(res.status===404)throw{message:`${who} 找不到這個模型，請到設定換一個模型。`};
   throw{message:`${who} 回覆錯誤（${res.status}）：${msg.slice(0,120)}`};
 }
-async function askGemini(prompt,images,model=curModel()){
+async function askGemini(prompt,images,model=curModel(),key=curKey()){
   const parts=[];for(const b of images)parts.push({inline_data:{mime_type:b.type||'image/jpeg',data:await toB64(b)}});parts.push({text:prompt});
-  const body=await httpJson(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':curKey()},body:JSON.stringify({system_instruction:{parts:[{text:AI_SYSTEM}]},contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json'}})},'Gemini');
+  const body=await httpJson(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':key},body:JSON.stringify({system_instruction:{parts:[{text:AI_SYSTEM}]},contents:[{role:'user',parts}],generationConfig:{responseMimeType:'application/json'}})},'Gemini');
   const c=body.candidates?.[0];
   if(!c||c.finishReason==='SAFETY'||body.promptFeedback?.blockReason)throw{message:'AI 無法處理這個請求，請換個說法再試。'};
   return parseAiJson((c.content?.parts||[]).map(x=>x.text||'').join(''));
 }
-async function askOpenAI(prompt,images,model=curModel()){
+async function askOpenAI(prompt,images,model=curModel(),key=curKey()){
   const content=[];for(const b of images)content.push({type:'input_image',image_url:`data:${b.type||'image/jpeg'};base64,${await toB64(b)}`});content.push({type:'input_text',text:prompt});
-  const body=await httpJson('https://api.openai.com/v1/responses',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+curKey()},body:JSON.stringify({model,instructions:AI_SYSTEM,input:[{role:'user',content}]})},'OpenAI');
+  const body=await httpJson('https://api.openai.com/v1/responses',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+key},body:JSON.stringify({model,instructions:AI_SYSTEM,input:[{role:'user',content}]})},'OpenAI');
   const text=(body.output||[]).filter(o=>o.type==='message').flatMap(o=>o.content||[]).filter(c=>c.type==='output_text').map(c=>c.text).join('');
   if(!text)throw{message:'AI 沒有回覆內容，請再試一次。'};
   return parseAiJson(text);
 }
-const claudeJson=ai.json;
+// 同一家：同一個模型等一下再試，還是不行就換同一家的其他模型
+async function runProv(p,prompt,images){
+  const fn=p==='gemini'?askGemini:p==='openai'?askOpenAI:askClaude,who=PROV[p].name,key=keyOf(p);
+  const models=[modelOf(p),...PROV[p].models.map(m=>m[0]).filter(m=>m!==modelOf(p))];
+  let last;
+  for(let i=0;i<models.length;i++)for(const wait of(p==='claude'?[0]:[0,2000,5000])){
+    if(wait){aiStatus(`${who} 有點忙，${wait/1000} 秒後自動再試…`);await new Promise(r=>setTimeout(r,wait))}
+    else if(i>0)aiStatus(`${who} 有點忙，改用 ${PROV[p].models.find(x=>x[0]===models[i])[1]} 試試…`);
+    try{return await fn(prompt,images,models[i],key)}
+    catch(e){if(!e?.busy)throw e;last=e}
+  }
+  throw{busy:true,status:last?.status,message:`${who} 現在太忙，試了幾次都沒有成功（${last?.status||'連線問題'}）。這是 ${who} 那邊暫時塞車，不是你的金鑰有問題。等一兩分鐘再按「再試一次」就好，照片和文字都還在。`};
+}
+const keyedProvs=()=>Object.keys(PROV).filter(p=>keyOf(p));
 ai.json=async function(prompt,opts={}){
   if(!curKey())throw{message:'請先到「我的冰箱」最下面的設定，填入你自己的 AI 金鑰。'};
   if(!navigator.onLine)throw{message:'目前沒有網路，AI 功能要連上網路才能用。'};
   const images=opts.images||[];
-  if(prov()==='gemini'||prov()==='openai'){
-    // AI 公司那邊暫時塞車（503、429、500…）時：同一個模型等一下再試，還是不行就換同一家的其他模型
-    const fn=prov()==='gemini'?askGemini:askOpenAI,who=PROV[prov()].name;
-    const models=[curModel(),...PROV[prov()].models.map(m=>m[0]).filter(m=>m!==curModel())];
-    let last;
-    for(const m of models)for(const wait of[0,2000,5000]){
-      if(wait){aiStatus(`${who} 有點忙，${wait/1000} 秒後自動再試…`);await new Promise(r=>setTimeout(r,wait))}
-      try{const r=await fn(prompt,images,m);aiStatus('');return r}
-      catch(e){if(!e?.busy){aiStatus('');throw e}last=e;if(m!==models[models.length-1]&&wait===5000)aiStatus(`改用 ${PROV[prov()].models.find(x=>x[0]===models[models.indexOf(m)+1])[1]} 試試…`)}
-    }
-    aiStatus('');
-    throw{busy:true,message:`${who} 現在太忙，試了幾次都沒有成功（${last?.status||'連線問題'}）。這是 ${who} 那邊暫時塞車，不是你的金鑰有問題。等一兩分鐘再按「再試一次」就好，照片和文字都還在。`};
+  // 這一家忙碌或額度用完時，自動改用其他有填金鑰的 AI（只用使用者自己填的金鑰）
+  const order=[prov(),...(settings.autoSwitch!==false?keyedProvs().filter(p=>p!==prov()):[])];
+  let first;
+  for(const p of order){
+    if(p!==prov())aiStatus(`${PROV[order[0]].name} 現在不能用，改用 ${PROV[p].name}…`);
+    try{const r=await runProv(p,prompt,images);aiStatus(p!==prov()?`這次是用 ${PROV[p].name} 回答的（費用算在你的 ${PROV[p].name} 帳戶）。`:'');return r}
+    catch(e){if(!(e?.busy||e?.quota))throw e;first=first||e}
   }
-  return claudeJson.call(ai,prompt,opts);
+  aiStatus('');
+  if(order.length>1)throw{busy:true,message:`你填的 AI（${order.map(p=>PROV[p].name).join('、')}）現在都很忙或額度用完了。${first.message}`};
+  throw first;
 };
 const aiP=Promise.resolve(ai);
 let aiStatusEl=null;const aiStatus=t=>{if(aiStatusEl){aiStatusEl.className='msg';aiStatusEl.textContent=t}};
@@ -1019,9 +1039,44 @@ document.addEventListener('click',e=>{
     el.value=el.value.replace(/[。！？!?]+/g,'、').replace(/、+$/,'');const n=document.querySelector('.vnote[data-for="'+b.dataset.mic+'"]');if(n&&/^請說/.test(n.textContent))n.textContent=el.value?'聽好了，確認文字沒問題後按下面的按鈕。':'沒有聽到內容，再按一次試試。'};
   try{recog.start()}catch(err){vnote(b,'無法開始語音辨識，請再試一次。')}
 });
+// 用使用者自己的 AI App 估：分享照片和提示詞過去，再把回答貼回來
+const APP_PROMPT=()=>`請幫我估算照片裡這一餐的熱量和營養素（一人份，以台灣常見做法和份量估計）。
+請先用一兩句話說明，最後一定要附上這段 JSON（數字都用整數，protein、carbs、fat 單位是公克）：
+\`\`\`json
+{"items":[{"name":"食物名稱","amount":"份量，例如半碗約 100g","kcal":0,"protein":0,"carbs":0,"fat":0}],"comment":"一句飲控建議"}
+\`\`\``;
+let shareFile=null;
+async function copyText(t){try{await navigator.clipboard.writeText(t);return true}catch{const a=document.createElement('textarea');a.value=t;document.body.append(a);a.select();let ok=false;try{ok=document.execCommand('copy')}catch{}a.remove();return ok}}
+$('#shareimg').addEventListener('change',e=>{shareFile=e.target.files[0]||null;$('#shareBtn').disabled=!shareFile;$('#shareNote').textContent=shareFile?`已選：${shareFile.name}。接著按「分享給 AI App」。`:''});
+$('#copyPrompt').addEventListener('click',async()=>{$('#shareNote').textContent=await copyText(APP_PROMPT())?'提示詞已複製，到 AI App 上傳照片後貼上就好。':'無法自動複製，請改用分享按鈕。'});
+$('#shareBtn').addEventListener('click',async()=>{
+  if(!shareFile)return;const text=APP_PROMPT();const copied=await copyText(text);
+  const data={files:[shareFile],text};
+  if(navigator.canShare&&navigator.canShare({files:[shareFile]})){
+    try{await navigator.share(navigator.canShare(data)?data:{files:[shareFile]});$('#shareNote').textContent=(copied?'提示詞也複製好了。':'')+'AI 回答後，把整段回答複製回來貼在下面。';}
+    catch(err){if(err?.name!=='AbortError')$('#shareNote').textContent='分享失敗了。'+(copied?'提示詞已複製，':'')+'可以用下面的連結打開 AI，自己上傳照片。'}
+  }else $('#shareNote').textContent='這個瀏覽器不能直接分享照片。'+(copied?'提示詞已複製，':'')+'請用下面的連結打開 AI，上傳照片後貼上提示詞。';
+});
+// 解析 AI 的回答：先找 JSON，找不到就從「XXX 約 250 大卡」這種文字抓
+function parseAppAnswer(t){
+  try{const j=parseAiJson(t);if(Array.isArray(j?.items)&&j.items.length)return j}catch{}
+  const items=[];
+  for(let line of t.split(/\n+/)){
+    line=line.replace(/[*#>|`]/g,' ').replace(/^\s*[-•・\d]+[.)、]?\s*/,'').trim();
+    const m=line.match(/^(.{1,30}?)[\s:：，,（(]*(?:約|大約|約為|估計)?\s*(\d{1,4})(?:\s*[-~～到至]\s*(\d{1,4}))?\s*(?:大卡|kcal|卡|千卡|Kcal|KCAL)/);
+    if(!m||/總|合計|共|total/i.test(m[1]))continue;
+    const kcal=m[3]?Math.round((num(m[2])+num(m[3]))/2):num(m[2]);
+    const g=k=>{const x=line.match(new RegExp(k+'[^\\d]{0,6}(\\d{1,3})'));return x?num(x[1]):0};
+    items.push({name:m[1].trim(),amount:'從 AI 回答整理',kcal,protein:g('蛋白質'),carbs:g('碳水'),fat:g('脂肪')});
+  }
+  return{items,comment:items.length?'從 AI 的回答整理出來的，數字可以自己改。':''};
+}
+$('#dpasteBtn').addEventListener('click',()=>{const t=$('#dpaste').value.trim();if(!t)return;const r=parseAppAnswer(t);
+  if(!r.items?.length){$('#dreview').innerHTML='';dpend=[];$('#dmsg').className='msg err';$('#dmsg').textContent='看不懂這段回答。請確認有把 AI 的整段回答都複製過來，或請 AI「用 JSON 格式回答」再貼一次。';return}
+  $('#dmsg').className='msg';$('#dmsg').textContent='';showDReview(r);$('#dpaste').value=''});
 const onDietPhotos=async(e,again)=>{
   const files=again||[...e.target.files].slice(0,3);if(!again)e.target.value='';if(!files.length)return;lastDietFiles=files;aiStatusEl=$('#dmsg');
-  if(!aiOn()){$('#dmsg').className='msg err';$('#dmsg').textContent='拍照估熱量需要 AI（在「我的冰箱」最下面的設定開啟，Gemini 有免費額度）。沒有 AI 也可以：在上面的「或打字」輸入，或點「點選常見食物」，例如「香腸、糯米腸、洋蔥」。';$('#dtext').focus();return}
+  if(!aiOn()){$('#byoapp').open=true;$('#dmsg').className='msg err';$('#dmsg').textContent='拍照估熱量需要 AI 金鑰（在「我的冰箱」最下面的設定開啟）。沒有金鑰也可以：用下面的「用我手機上的 AI App 估」，或在「或打字」輸入、點「點選常見食物」，例如「香腸、糯米腸、洋蔥」。';$('#dtext').focus();return}
   const lab=(e?.target?.closest('.drop')||$('#dcam').closest('.drop')).querySelector('b'),old=lab.textContent;lab.textContent='AI 估算中…';$('#dmsg').className='msg';$('#dmsg').textContent='';
   try{
     const ai=await aiP;
@@ -1317,12 +1372,14 @@ function syncAiBox(){
   const P=PROV[prov()];$('#aibox').hidden=!$('#useai').checked;$('#aiprov').value=prov();
   $('#apikeylbl').textContent=`你的 ${P.name} API 金鑰`;$('#apikey').placeholder=P.ph;$('#apikey').value=curKey();
   $('#aimodel').innerHTML=P.models.map(([v,l])=>`<option value="${v}">${l}</option>`).join('');$('#aimodel').value=curModel();$('#aihint').textContent=P.hint;
+  $('#aikeys').textContent='已填金鑰：'+Object.keys(PROV).map(p=>PROV[p].name+(keyOf(p)?' ✓':' –')).join('　')+'。想填別家的金鑰，就在上面換成那一家再填，原本的金鑰會留著。';
 }
 const saveS=()=>ls.set('fs_settings',settings);
 $('#useai').checked=!!settings.useAi;syncAiBox();
 $('#useai').addEventListener('change',()=>{settings.useAi=$('#useai').checked;saveS();syncAiBox()});
 $('#aiprov').addEventListener('change',()=>{settings.prov=$('#aiprov').value;saveS();syncAiBox()});
-$('#apikey').addEventListener('change',()=>{settings.keys={...(settings.keys||{}),[prov()]:$('#apikey').value.trim()};saveS()});
+$('#apikey').addEventListener('change',()=>{settings.keys={...(settings.keys||{}),[prov()]:$('#apikey').value.trim()};saveS();syncAiBox()});
+$('#aiauto').checked=settings.autoSwitch!==false;$('#aiauto').addEventListener('change',()=>{settings.autoSwitch=$('#aiauto').checked;saveS()});
 $('#aimodel').addEventListener('change',()=>{settings.models={...(settings.models||{}),[prov()]:$('#aimodel').value};saveS()});
 const BK=['fs_items','fs_stats','fs_logs','fs_diet','fs_care','fs_clogs'];
 $('#bkdown').addEventListener('click',()=>{
