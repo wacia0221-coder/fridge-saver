@@ -259,7 +259,7 @@ td input,td select{padding:6px 8px;min-height:38px}
       <div class="panel">
         <h3>設定</h3>
         <div class="row">
-          <div><label for="cur">幣別</label><select id="cur"><option value="NT$">新台幣 NT$</option><option value="HK$">港幣 HK$</option><option value="MOP">澳門元 MOP</option><option value="RM">馬幣 RM</option><option value="S$">新幣 S$</option></select></div>
+          <div><label for="cur">幣別</label><select id="cur"></select></div>
           <div><label for="region">物價地區</label><input id="region" value="台灣"></div>
         </div>
         <p class="note">AI 估價時會用這個地區的一般超市與市場行情。</p>
@@ -324,7 +324,7 @@ td input,td select{padding:6px 8px;min-height:38px}
   <p class="lead">給一個預算，先用冰箱裡的，再算出要買的東西，超出就幫你換成便宜的做法。</p>
   <div class="panel">
     <div class="row">
-      <div><label for="bmoney">預算金額</label><input id="bmoney" type="number" min="0" value="1000"></div>
+      <div><label for="bmoney">預算金額</label><input id="bmoney" type="number" min="0" step="any" value="1000"></div>
       <div><label for="bdays">天數</label><input id="bdays" type="number" min="1" max="14" value="3"></div>
       <div><label for="bpeople">人數</label><input id="bpeople" type="number" min="1" value="2"></div>
       <div><label for="bmeals">每天煮</label><select id="bmeals"><option>晚餐</option><option selected>午餐和晚餐</option><option>三餐</option></select></div>
@@ -622,7 +622,26 @@ async function busy(btn,msgEl,fn){
   finally{btn.disabled=false;btn.textContent=t}
 }
 const cur=()=>settings.cur;
-const money=v=>cur()+' '+Math.round(num(v)).toLocaleString();
+// 匯率：每 1 新台幣可換多少外幣。來源：臺灣銀行 2026-11-30 收盤匯率，只用來估價。
+const CURS=[
+  ['NT$','新台幣 NT$',1,'台灣',0],
+  ['RMB','人民幣 RMB',0.202,'中國',1],
+  ['HK$','港幣 HK$',0.2377,'香港',1],
+  ['MOP','澳門元 MOP',0.245,'澳門',1],
+  ['¥','日圓 ¥',4.84,'日本',0],
+  ['₩','韓元 ₩',40.7,'韓國',0],
+  ['S$','新加坡幣 S$',0.0392,'新加坡',2],
+  ['RM','馬來西亞令吉 RM',0.1251,'馬來西亞',1],
+  ['฿','泰銖 ฿',1.025,'泰國',0],
+  ['₫','越南盾 ₫',770,'越南',0],
+  ['₱','菲律賓披索 ₱',1.93,'菲律賓',0],
+  ['Rp','印尼盾 Rp',556,'印尼',0],
+  ['US$','美元 US$',0.0303,'美國',2],
+  ['€','歐元 €',0.0278,'歐洲',2],
+  ['£','英鎊 £',0.0232,'英國',2],
+  ['A$','澳幣 A$',0.0458,'澳洲',2]];
+const curInfo=c=>CURS.find(x=>x[0]===(c??cur()))||CURS[0];
+const money=v=>cur()+' '+num(v).toLocaleString('zh-TW',{maximumFractionDigits:curInfo()[4]});
 function status(d){
   if(d===null)return['s-week','沒填日期'];
   if(d<0)return['s-dead','過期 '+(-d)+' 天'];
@@ -757,8 +776,8 @@ $('#photo').addEventListener('change',onPhotos);$('#cam').addEventListener('chan
 if(matchMedia('(pointer:coarse)').matches)$('#camNote').textContent='點「開相機拍照」會直接打開手機相機，拍完自動送給 AI 辨識。';
 
 /* 設定 */
-$('#cur').value=settings.cur;$('#region').value=settings.region;
-$('#cur').addEventListener('change',()=>{settings.cur=$('#cur').value;settings.region={'NT$':'台灣','HK$':'香港','MOP':'澳門','RM':'馬來西亞','S$':'新加坡'}[settings.cur]||settings.region;$('#region').value=settings.region;ls.set('fs_settings',settings);render()});
+$('#cur').innerHTML=CURS.map(([v,l])=>`<option value="${v}">${l}</option>`).join('');$('#cur').value=curInfo(settings.cur)[0];$('#region').value=settings.region;
+$('#cur').addEventListener('change',()=>{const old=curInfo()[2],bm=$('#bmoney');settings.cur=$('#cur').value;if(num(bm.value)){const r=curInfo(),v=num(bm.value)/old*r[2];bm.value=r[4]?Math.round(v):Math.round(v/10**Math.max(0,Math.floor(Math.log10(v))-1))*10**Math.max(0,Math.floor(Math.log10(v))-1)}settings.region=curInfo(settings.cur)[3]||settings.region;$('#region').value=settings.region;ls.set('fs_settings',settings);render()});
 $('#region').addEventListener('change',()=>{settings.region=$('#region').value.trim()||'台灣';ls.set('fs_settings',settings)});
 
 /* ---------- 共用：比對冰箱、購物清單 ---------- */
@@ -1053,8 +1072,7 @@ function syncCareBox(){$('#ccarewrap').hidden=!careOn();$('#ccarelbl').textConte
 
 /* ---------- 不用 AI 的內建引擎 ---------- */
 const aiOn=()=>!!(settings.useAi&&curKey());
-const RATE={'NT$':1,'HK$':0.25,'MOP':0.26,'RM':0.15,'S$':0.042};
-const fx=v=>Math.round(num(v)*(RATE[cur()]??1));
+const fx=v=>{const[, ,r,,d]=curInfo(),k=10**d;return Math.round(num(v)*r*k)/k};
 const canon=n=>{n=String(n||'').trim();for(const g of ALIASES)if(g.includes(n))return g[0];for(const g of ALIASES)if(g.some(a=>a.length>=2&&n.includes(a)))return g[0];return n};
 const sameIng=(a,b)=>{a=String(a||'').trim();b=String(b||'').trim();if(!a||!b)return false;return a===b||canon(a)===canon(b)||(Math.min(a.length,b.length)>=2&&(a.includes(b)||b.includes(a)))};
 const fresh=()=>sorted().filter(i=>{const d=daysLeft(i.exp);return d===null||d>=0||!/肉|魚|蝦|貝|蛤|奶|豆腐|剩/.test(i.name)});
