@@ -262,6 +262,7 @@ td input,td select{padding:6px 8px;min-height:38px}
           <div><label for="cur">幣別</label><select id="cur"></select></div>
           <div><label for="region">物價地區</label><input id="region" value="台灣"></div>
         </div>
+        <p class="note" id="fxnote"></p>
         <p class="note">AI 估價時會用這個地區的一般超市與市場行情。</p>
         <h3 style="margin-top:16px">AI 功能（選用）</h3>
         <p class="note">不開 AI 也能用：推薦菜色、菜單、預算菜單和熱量都會用內建的食譜庫和熱量表。開啟後可以拍照辨識、查任何菜名，推薦也會更靈活。</p>
@@ -622,25 +623,35 @@ async function busy(btn,msgEl,fn){
   finally{btn.disabled=false;btn.textContent=t}
 }
 const cur=()=>settings.cur;
-// 匯率：每 1 新台幣可換多少外幣。來源：臺灣銀行 2026-11-30 收盤匯率，只用來估價。
+// 匯率：每 1 新台幣可換多少外幣。開 App 時會自動抓最新匯率（免費、不用金鑰），抓不到就用上次存的或下面的備用值（臺灣銀行 2026-11-30 收盤匯率）。
 const CURS=[
-  ['NT$','新台幣 NT$',1,'台灣',0],
-  ['RMB','人民幣 RMB',0.202,'中國',1],
-  ['HK$','港幣 HK$',0.2377,'香港',1],
-  ['MOP','澳門元 MOP',0.245,'澳門',1],
-  ['¥','日圓 ¥',4.84,'日本',0],
-  ['₩','韓元 ₩',40.7,'韓國',0],
-  ['S$','新加坡幣 S$',0.0392,'新加坡',2],
-  ['RM','馬來西亞令吉 RM',0.1251,'馬來西亞',1],
-  ['฿','泰銖 ฿',1.025,'泰國',0],
-  ['₫','越南盾 ₫',770,'越南',0],
-  ['₱','菲律賓披索 ₱',1.93,'菲律賓',0],
-  ['Rp','印尼盾 Rp',556,'印尼',0],
-  ['US$','美元 US$',0.0303,'美國',2],
-  ['€','歐元 €',0.0278,'歐洲',2],
-  ['£','英鎊 £',0.0232,'英國',2],
-  ['A$','澳幣 A$',0.0458,'澳洲',2]];
-const curInfo=c=>CURS.find(x=>x[0]===(c??cur()))||CURS[0];
+  ['NT$','新台幣 NT$',1,'台灣',0,'twd'],
+  ['RMB','人民幣 RMB',0.202,'中國',1,'cny'],
+  ['HK$','港幣 HK$',0.2377,'香港',1,'hkd'],
+  ['MOP','澳門元 MOP',0.245,'澳門',1,'mop'],
+  ['¥','日圓 ¥',4.84,'日本',0,'jpy'],
+  ['₩','韓元 ₩',40.7,'韓國',0,'krw'],
+  ['S$','新加坡幣 S$',0.0392,'新加坡',2,'sgd'],
+  ['RM','馬來西亞令吉 RM',0.1251,'馬來西亞',1,'myr'],
+  ['฿','泰銖 ฿',1.025,'泰國',0,'thb'],
+  ['₫','越南盾 ₫',770,'越南',0,'vnd'],
+  ['₱','菲律賓披索 ₱',1.93,'菲律賓',0,'php'],
+  ['Rp','印尼盾 Rp',556,'印尼',0,'idr'],
+  ['US$','美元 US$',0.0303,'美國',2,'usd'],
+  ['€','歐元 €',0.0278,'歐洲',2,'eur'],
+  ['£','英鎊 £',0.0232,'英國',2,'gbp'],
+  ['A$','澳幣 A$',0.0458,'澳洲',2,'aud']];
+let fxLive=ls.get('fs_rates',null);
+const curInfo=c=>{const x=CURS.find(x=>x[0]===(c??cur()))||CURS[0];const r=fxLive?.r?.[x[5]];return r>0?[x[0],x[1],r,x[3],x[4],x[5]]:x};
+function fxNote(){const el=document.getElementById('fxnote');if(el)el.textContent=fxLive?.date?`匯率已自動更新（${fxLive.date}），金額照匯率換算。`:'匯率暫時用內建的備用值（2026-11-30），連上網路後會自動更新。'}
+async function updateRates(){
+  if(fxLive&&Date.now()-fxLive.t<6*36e5)return;
+  for(const u of['https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/twd.min.json','https://latest.currency-api.pages.dev/v1/currencies/twd.min.json']){
+    try{const r=await fetch(u,{cache:'no-store'});if(!r.ok)continue;const d=await r.json();const t=d&&d.twd;if(!t||!(t.usd>0))continue;
+      const old=curInfo()[2];fxLive={t:Date.now(),date:d.date||'',r:Object.fromEntries(CURS.map(x=>[x[5],x[5]==='twd'?1:num(t[x[5]])]).filter(([,v])=>v>0))};ls.set('fs_rates',fxLive);
+      fxNote();if(Math.abs(curInfo()[2]-old)>1e-9&&typeof render==='function')render();return}catch{}
+  }
+}
 const money=v=>cur()+' '+num(v).toLocaleString('zh-TW',{maximumFractionDigits:curInfo()[4]});
 function status(d){
   if(d===null)return['s-week','沒填日期'];
@@ -777,6 +788,7 @@ if(matchMedia('(pointer:coarse)').matches)$('#camNote').textContent='點「開�
 
 /* 設定 */
 $('#cur').innerHTML=CURS.map(([v,l])=>`<option value="${v}">${l}</option>`).join('');$('#cur').value=curInfo(settings.cur)[0];$('#region').value=settings.region;
+fxNote();updateRates();
 $('#cur').addEventListener('change',()=>{const old=curInfo()[2],bm=$('#bmoney');settings.cur=$('#cur').value;if(num(bm.value)){const r=curInfo(),v=num(bm.value)/old*r[2];bm.value=r[4]?Math.round(v):Math.round(v/10**Math.max(0,Math.floor(Math.log10(v))-1))*10**Math.max(0,Math.floor(Math.log10(v))-1)}settings.region=curInfo(settings.cur)[3]||settings.region;$('#region').value=settings.region;ls.set('fs_settings',settings);render()});
 $('#region').addEventListener('change',()=>{settings.region=$('#region').value.trim()||'台灣';ls.set('fs_settings',settings)});
 
@@ -1159,7 +1171,7 @@ function localBudget(squeeze){
   const ok=r=>prefOk(r,pref)&&!careBlocked(r,true)&&(!num(diet.goal)||r.k<=num(diet.goal)*0.45);
   const bought=new Set(),usedFridge=new Set(),usedRec=new Set();let total=0;const shop=new Map();
   const costOf=r=>r.m.reduce((s,[n,,c])=>s+(findFresh(n)||bought.has(canon(n))?0:fx(c*f)),0);
-  const pick=(cands)=>{let best=null,bs=-1e9;for(const r of cands){if(usedRec.has(r.n))continue;const x=scoreRecipe(r,usedFridge);const cost=costOf(r);const s=x.sc*10-cost*0.15+(wants.includes(r)?30:0);if(s>bs){bs=s;best=r}}return best};
+  const pick=(cands)=>{let best=null,bs=-1e9;for(const r of cands){if(usedRec.has(r.n))continue;const x=scoreRecipe(r,usedFridge);const cost=costOf(r);const s=x.sc*10-cost/curInfo()[2]*0.15+(wants.includes(r)?30:0);if(s>bs){bs=s;best=r}}return best};
   const take=r=>{usedRec.add(r.n);const fr=[],by=[];for(const[n,a,c]of r.m){const it=findFresh(n);if(it){fr.push(it.name);usedFridge.add(it.id)}else{const k=canon(n);by.push(n);if(!bought.has(k)){bought.add(k);const cost=fx(c*f);total+=cost;shop.set(k,{name:n,amount:a+(f!==1?`（${people} 人份）`:''),cost})}}}return{fr,by}};
   const plan=[];
   for(let d=1;d<=days;d++){
