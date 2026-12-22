@@ -121,6 +121,7 @@ button:disabled{opacity:.6;cursor:wait}
 .ing span.have{border-color:var(--ok);color:var(--ok)}
 .ing span.buy{border-color:var(--warn);color:var(--warn)}
 ol.steps{margin:0;padding-left:1.3em}ol.steps li{margin:4px 0}
+details.quick{margin:8px 0}.chips .qk{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}.chips .qk b{font-size:13px;color:var(--ink);opacity:.75;width:100%}.chips .btn{min-height:34px;padding:4px 10px}
 details summary{cursor:pointer;font:700 17px var(--hand);padding:4px 0;color:var(--red)}
 .done{border-top:2px dashed var(--line);padding-top:10px}
 table{border-collapse:collapse;width:100%}
@@ -411,14 +412,17 @@ td input,td select{padding:6px 8px;min-height:38px}
     <div>
       <div class="panel">
         <h3>記錄這餐</h3>
-        <label for="dmeal">哪一餐</label>
-        <select id="dmeal"><option>早餐</option><option>午餐</option><option>晚餐</option><option>點心</option></select>
+        <div class="row">
+          <div><label for="ddate">哪一天</label><input type="date" id="ddate"></div>
+          <div><label for="dmeal">哪一餐</label><select id="dmeal"><option>早餐</option><option>午餐</option><option>晚餐</option><option>點心</option></select></div>
+        </div>
         <div class="pick" style="margin-top:12px">
           <label class="drop cam" for="dcam"><input type="file" id="dcam" accept="image/*" capture="environment"><svg viewBox="0 0 48 40" width="40" height="32" aria-hidden="true"><path d="M6 10h9l4-6h10l4 6h9a3 3 0 0 1 3 3v21a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V13a3 3 0 0 1 3-3z" fill="currentColor"/><circle cx="24" cy="23" r="9" fill="none" stroke="#fff" stroke-width="3"/></svg><b>拍這餐</b><span>AI 估算熱量</span></label>
           <label class="drop" for="dphoto"><input type="file" id="dphoto" accept="image/*" multiple><svg viewBox="0 0 48 40" width="40" height="32" aria-hidden="true"><rect x="3" y="5" width="42" height="31" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M8 31l11-12 8 8 5-5 9 9z" fill="currentColor"/><circle cx="34" cy="14" r="4" fill="currentColor"/></svg><b>選照片</b><span>最多 3 張</span></label>
         </div>
         <label for="dtext">或打字</label>
         <textarea id="dtext" placeholder="半碗白飯、滷雞腿、燙青菜、無糖綠茶"></textarea>
+        <details class="quick"><summary>點選常見食物</summary><div id="dquick" class="chips"></div></details>
         <div class="btns"><button type="button" id="dparse">估算熱量</button></div>
         <details style="margin-top:10px"><summary>已經知道熱量，手動輸入</summary>
           <div class="row"><div><label for="mname">食物</label><input id="mname" placeholder="便利商店御飯糰"></div><div><label for="mkcal">大卡</label><input id="mkcal" type="number" min="0"></div><div><label for="mprot">蛋白質 g</label><input id="mprot" type="number" min="0" placeholder="可不填"></div></div>
@@ -948,7 +952,7 @@ const dLabel=d=>{const x=parseD(d);const w='日一二三四五六'[x.getDay()];c
 function bar(label,v,goal,unit){const pct=goal?Math.min(100,v/goal*100):0;return`<div class="mac"><span>${label}</span><div class="meter ${goal&&v>goal?'over':''}"><div style="width:${pct}%"></div></div><span>${v}${goal?' / '+goal:''} ${unit}</span></div>`}
 function renderDiet(){
   const es=dayEntries(dday),k=sumOf(es,'kcal'),g=goalK();
-  $('#dlabel').textContent=dLabel(dday);$('#dnext').disabled=dday>=today();
+  $('#dlabel').textContent=dLabel(dday);$('#dnext').disabled=dday>=today();$('#ddate').value=dday;$('#ddate').max=today();
   const left=g-k;
   $('#dsum').innerHTML=`<div class="ksum"><div><p class="meta">已吃</p><p class="big">${k}<small> 大卡</small></p></div>${g?`<div><p class="meta">${left>=0?'還可以吃':'超過'}</p><p class="big" style="color:${left>=0?'var(--ok)':'var(--red)'}">${Math.abs(left)}<small> 大卡</small></p></div>`:'<p class="note">在右邊設定每日目標後，這裡會顯示還可以吃多少。</p>'}</div>`+
   (g?`<div class="meter ${k>g?'over':''}" style="height:20px"><div style="width:${Math.min(100,k/g*100)}%"></div></div>`:'')+
@@ -961,6 +965,7 @@ $('#dprev').addEventListener('click',()=>{dday=addDays(-1,dday);renderDiet()});
 $('#dnext').addEventListener('click',()=>{if(dday<today()){dday=addDays(1,dday);renderDiet()}});
 $('#dlog').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(b)saveDay(dday,dayEntries(dday).filter(x=>x.id!==b.dataset.del))});
 $('#dmeal').value=nowMeal();
+$('#ddate').addEventListener('change',()=>{const v=$('#ddate').value;if(/^\d{4}-\d{2}-\d{2}$/.test(v)){dday=v>today()?today():v;renderDiet()}});
 $('#madd').addEventListener('click',()=>{const n=$('#mname').value.trim(),k=num($('#mkcal').value);if(!n||!k)return;addEntries([{name:n,kcal:k,protein:num($('#mprot').value)}],$('#dmeal').value,dday);$('#mname').value='';$('#mkcal').value='';$('#mprot').value=''});
 let dpend=[];
 const KCAL_RULE=`每樣食物回傳 name（繁體中文）、amount（份量描述，例如「半碗約 100g」）、kcal、protein、carbs、fat（公克，整數）。以台灣常見做法與份量估計，看不清楚時用一般一人份。另外給一句簡短的飲控建議 comment（例如哪個可以換成低卡選擇）。只回傳 JSON：{"items":[{"name":"","amount":"","kcal":0,"protein":0,"carbs":0,"fat":0}],"comment":""}`;
@@ -972,12 +977,15 @@ function showDReview(r){
 $('#dreview').addEventListener('input',e=>{const tr=e.target.closest('tr');if(!tr)return;const p=dpend[tr.dataset.i],k=e.target.dataset.k;p[k]=k==='on'?e.target.checked:e.target.value});
 $('#dreview').addEventListener('click',e=>{
   if(e.target.id==='dclear'){dpend=[];$('#dreview').innerHTML=''}
-  if(e.target.id==='daddAll'){const n=addEntries(dpend.filter(p=>p.on),$('#dmeal').value,dday);dpend=[];$('#dreview').innerHTML='';$('#dmsg').className='msg';$('#dmsg').textContent=`已記錄 ${n} 樣到${$('#dmeal').value}`}
+  if(e.target.id==='daddAll'){const n=addEntries(dpend.filter(p=>p.on),$('#dmeal').value,dday);dpend=[];$('#dreview').innerHTML='';$('#dmsg').className='msg';$('#dmsg').textContent=`已記錄 ${n} 樣到 ${dLabel(dday)} 的${$('#dmeal').value}`}
 });
 $('#dparse').addEventListener('click',e=>{const t=$('#dtext').value.trim();if(!t)return;if(!aiOn()){showDReview(localKcal(t));$('#dtext').value='';return}busy(e.target,$('#dmsg'),async()=>{const r=await ask(`估算使用者這一餐吃的食物熱量與營養素。\n使用者輸入：\n"""${t}"""\n${KCAL_RULE}`);showDReview(r);$('#dtext').value=''})});
+const QUICK={'正餐':['白飯','滷肉飯','雞腿便當','炒飯','牛肉麵','水餃','燙青菜','滷蛋'],'早餐':['蛋餅','飯糰','吐司','蘿蔔糕','無糖豆漿','奶茶'],'夜市小吃':['香腸','糯米腸','大腸包小腸','鹹豬肉','雞排','鹽酥雞','蚵仔煎','臭豆腐','滷味','蔥油餅','胡椒餅','烤玉米','豬血糕','甜不辣','麵線','珍珠奶茶'],'點心水果':['豆花','剉冰','香蕉','蘋果','餅乾','洋芋片']};
+$('#dquick').innerHTML=Object.entries(QUICK).map(([k,v])=>`<div class="qk"><b>${k}</b>${v.map(x=>`<button type="button" class="btn small ghost" data-food="${x}">${x}</button>`).join('')}</div>`).join('');
+$('#dquick').addEventListener('click',e=>{const b=e.target.closest('[data-food]');if(!b)return;const t=$('#dtext');t.value=(t.value.trim()?t.value.trim().replace(/[、，,]$/,'')+'、':'')+b.dataset.food;});
 const onDietPhotos=async e=>{
   const files=[...e.target.files].slice(0,3);e.target.value='';if(!files.length)return;
-  if(!aiOn()){$('#dmsg').className='msg err';$('#dmsg').textContent='拍照估熱量要先在「我的冰箱」的設定開啟 AI。沒有 AI 時可以用打字，例如「半碗白飯、滷雞腿」。';return}
+  if(!aiOn()){$('#dmsg').className='msg err';$('#dmsg').textContent='拍照估熱量需要 AI（在「我的冰箱」最下面的設定開啟，Gemini 有免費額度）。沒有 AI 也可以：在下面打字，或直接點常見食物，例如「香腸、糯米腸、洋蔥」。';$('#dtext').focus();return}
   const lab=e.target.closest('.drop').querySelector('b'),old=lab.textContent;lab.textContent='AI 估算中…';$('#dmsg').className='msg';$('#dmsg').textContent='';
   try{
     const ai=await aiP;
@@ -1203,9 +1211,10 @@ function localParseFridge(t){
   }).filter(x=>x.name);
 }
 const findFood=n=>{n=n.trim();return FOODS.find(f=>f[0]===n||f[1].split('|').includes(n))||FOODS.filter(f=>[f[0],...f[1].split('|')].some(a=>a&&a.length>=2&&n.includes(a))).sort((a,b)=>b[0].length-a[0].length)[0]};
+const KGUESS=[[/炸|酥/,'炸物',400,15,30,24],[/腸/,'香腸類',300,10,25,18],[/飯|丼/,'飯類',500,15,75,14],[/麵|粉/,'麵類',450,15,65,13],[/餅|包|堡|吐司|麵包/,'餅類點心',350,9,45,14],[/糕|粿/,'米糕類',300,6,50,8],[/湯|羹/,'湯類',150,6,12,7],[/串|烤|排|肉/,'烤肉類',300,20,8,20],[/冰|甜|糖|豆花/,'甜點',300,4,60,5],[/茶|奶|飲|汁|咖啡|拿鐵/,'飲料',200,3,35,5],[/蛋/,'蛋類',90,7,1,6],[/菜|蔬/,'青菜',60,2,6,3]];
 function localKcal(t){
   const items=[];
-  for(const ch of t.split(/[\n,，、；;和跟+]+/).map(s=>s.trim()).filter(Boolean)){
+  for(const ch of t.split(/[\n,，、；;和跟+\s]+/).map(s=>s.trim()).filter(Boolean)){
     let q=1,s=ch;
     const qm=s.match(/^(\d+(?:\.\d+)?|半|一|兩|二|三|四|五)\s*(碗|顆|個|片|份|杯|盤|根|支|條|塊|罐|包|球|串)?/);
     if(qm&&qm[0]){q=QN[qm[1]]??num(qm[1]);s=s.slice(qm[0].length)}
@@ -1213,10 +1222,12 @@ function localKcal(t){
     if(/大杯|大碗|大份/.test(ch))q*=1.3;if(/小杯|小碗|小份/.test(ch))q*=0.7;
     const fd=findFood(s.replace(/^(大|小|中)(杯|碗|份)?/,''));
     if(fd)items.push({name:ch,amount:`${q===1?'':q+' × '}${fd[2]}`,kcal:Math.round(fd[3]*q),protein:Math.round(fd[4]*q),carbs:Math.round(fd[5]*q),fat:Math.round(fd[6]*q)});
-    else items.push({name:ch,amount:'熱量表裡查不到，請自己填',kcal:0,protein:0,carbs:0,fat:0});
+    else{const g=KGUESS.find(([re])=>re.test(s));
+      if(g)items.push({name:ch,amount:`熱量表裡沒有，先照「${g[1]}」大約估，可以自己改`,kcal:Math.round(g[2]*q),protein:Math.round(g[3]*q),carbs:Math.round(g[4]*q),fat:Math.round(g[5]*q),guess:1});
+      else items.push({name:ch,amount:'熱量表裡查不到，請自己填大卡（可以看包裝或店家標示）',kcal:0,protein:0,carbs:0,fat:0});}
   }
-  const unk=items.filter(i=>!i.kcal&&!/無糖茶|黑咖啡/.test(i.name)).length;
-  return{items,comment:unk?`有 ${unk} 樣查不到，可以看包裝上的營養標示自己填。`:'熱量依常見份量估算，看營養標示會更準。'};
+  const unk=items.filter(i=>!i.kcal&&!/無糖茶|黑咖啡/.test(i.name)).length,gs=items.filter(i=>i.guess).length;
+  return{items,comment:[unk?`有 ${unk} 樣查不到，請在表格的「大卡」直接填數字，或換個常見的名稱（例如「香腸」「炸雞」）再試一次。`:'',gs?`有 ${gs} 樣是照同類食物大約估的，數字僅供參考。`:'','熱量依常見份量估算，看營養標示會更準。'].filter(Boolean).join('')};
 }
 
 /* ---------- 設定與備份 ---------- */
