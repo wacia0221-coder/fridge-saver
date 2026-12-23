@@ -285,9 +285,13 @@ td input,td select{padding:6px 8px;min-height:38px}
           <p class="note">金鑰只存在這支手機，直接送到你選的 AI 公司，不會經過其他伺服器。費用按用量算在你自己的帳戶。不要在別人的手機上填。</p>
         </div>
         <h3 style="margin-top:16px">備份資料</h3>
-        <p class="note">資料只存在這支手機的瀏覽器裡。換手機或清除瀏覽器資料前，先下載備份。</p>
+        <p class="note">資料只存在這支手機的瀏覽器裡。換手機或清除瀏覽器資料前，先下載備份或用下面的搬家碼。</p>
         <div class="btns"><button type="button" class="small" id="bkdown">下載備份檔</button><label class="btn small ghost" for="bkfile" style="display:inline-flex;align-items:center">從備份還原<input type="file" id="bkfile" accept="application/json,.json" hidden></label></div>
         <div id="bkmsg" class="msg"></div>
+        <h3 style="margin-top:16px">搬家到新手機</h3>
+        <p class="note">在舊手機按下面的按鈕，會出現一個 QR code。用新手機的相機掃描，就會打開 App 並把資料搬過去。新手機原本的資料會保留，不會被蓋掉。</p>
+        <div class="btns"><button type="button" class="small" id="mvMake">產生搬家碼</button><button type="button" class="small ghost" id="mvShare">用 LINE 或其他方式傳備份檔</button></div>
+        <div id="mvOut"></div>
       </div>
     </div>
   </div>
@@ -472,6 +476,7 @@ td input,td select{padding:6px 8px;min-height:38px}
 </div></main>
 
 <script src="data.js"></script>
+<script src="vendor/qrcode.js"></script>
 <script>
 {
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
@@ -1466,14 +1471,7 @@ $('#apikey').addEventListener('input',checkKey);
 showUsage();$('#aiauto').checked=settings.autoSwitch!==false;$('#aiauto').addEventListener('change',()=>{settings.autoSwitch=$('#aiauto').checked;saveS()});
 $('#aimodel').addEventListener('change',()=>{settings.models={...(settings.models||{}),[prov()]:$('#aimodel').value};saveS()});
 const BK=['fs_items','fs_stats','fs_logs','fs_diet','fs_care','fs_clogs'];
-$('#bkdown').addEventListener('click',()=>{
-  const data={app:'fridge-saver',version:1,saved:new Date().toISOString()};BK.forEach(k=>data[k]=ls.get(k,null));
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));a.download='冰箱拯救者備份-'+today()+'.json';document.body.append(a);a.click();a.remove();
-  $('#bkmsg').className='msg';$('#bkmsg').textContent='已下載備份檔。';
-});
-$('#bkfile').addEventListener('change',async e=>{
-  const f=e.target.files[0];e.target.value='';if(!f)return;
-  try{const d=JSON.parse(await f.text());if(d.app!=='fridge-saver')throw 0;
+function mergeBackup(d){
     // 合併，不覆蓋：這台裝置上已經有的資料會留著，只補上備份裡沒有的
     const byId=(a,b)=>{const m=new Map();for(const x of[...(a||[]),...(b||[])])if(x&&x.id&&!m.has(x.id))m.set(x.id,x);return[...m.values()]};
     const cur=k=>ls.get(k,null);
@@ -1482,12 +1480,54 @@ $('#bkfile').addEventListener('change',async e=>{
     if(d.fs_stats){const a=cur('fs_stats')||{eaten:{},wasted:{}},b=d.fs_stats;const m=(x,y)=>{const r={...x};for(const[k,v]of Object.entries(y||{}))r[k]=Math.max(r[k]||0,v);return r};ls.set('fs_stats',{eaten:m(a.eaten,b.eaten),wasted:m(a.wasted,b.wasted)})}
     if(d.fs_clogs)ls.set('fs_clogs',{...d.fs_clogs,...(cur('fs_clogs')||{})});
     for(const k of['fs_diet','fs_care'])if(d[k]&&!(cur(k)&&Object.keys(cur(k)).length))ls.set(k,d[k]);
+}
+const backupData=()=>{const data={app:'fridge-saver',version:1,saved:new Date().toISOString()};BK.forEach(k=>data[k]=ls.get(k,null));return data};
+$('#bkdown').addEventListener('click',()=>{
+  const data=backupData();
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));a.download='冰箱拯救者備份-'+today()+'.json';document.body.append(a);a.click();a.remove();
+  $('#bkmsg').className='msg';$('#bkmsg').textContent='已下載備份檔。';
+});
+$('#bkfile').addEventListener('change',async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{const d=JSON.parse(await f.text());if(d.app!=='fridge-saver')throw 0;
+    mergeBackup(d);
     $('#bkmsg').className='msg';$('#bkmsg').textContent='還原完成（和這台裝置原本的資料合併），重新載入中…';setTimeout(()=>location.reload(),600)}
   catch{$('#bkmsg').className='msg err';$('#bkmsg').textContent='這不是冰箱拯救者的備份檔。'}
 });
 // 請瀏覽器不要自動清掉這個 App 的資料
 if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{});
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+
+/* ---------- 搬家碼：把資料壓縮放進網址，再做成 QR code ---------- */
+const b64u={enc:u8=>{let s='';for(let i=0;i<u8.length;i+=8192)s+=String.fromCharCode(...u8.subarray(i,i+8192));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')},
+  dec:t=>{const s=atob(t.replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(s,c=>c.charCodeAt(0))}};
+async function zip(str){if(!window.CompressionStream)return'r'+b64u.enc(new TextEncoder().encode(str));const b=await new Response(new Blob([str]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();return'z'+b64u.enc(new Uint8Array(b))}
+async function unzip(t){const u=b64u.dec(t.slice(1));if(t[0]==='r')return new TextDecoder().decode(u);return await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).text()}
+const appUrl=()=>location.origin+location.pathname;
+$('#mvMake').addEventListener('click',async()=>{
+  const d=backupData();const n=(d.fs_items||[]).length;
+  const code=await zip(JSON.stringify(d));const url=appUrl()+'#move='+code;
+  if(url.length>2600||typeof qrcode!=='function'){$('#mvOut').innerHTML=`<p class="msg err">資料比較多（${n} 樣食材和其他紀錄），QR code 放不下。請改用「用 LINE 或其他方式傳備份檔」，在新手機打開 App 後按「從備份還原」。</p>`;return}
+  const q=qrcode(0,'L');q.addData(url);q.make();
+  $('#mvOut').innerHTML=`<div style="background:#fff;padding:12px;border-radius:12px;display:inline-block;margin-top:10px">${q.createSvgTag({cellSize:4,margin:2,scalable:true}).replace('<svg ','<svg style="width:min(260px,70vw);height:auto;display:block" role="img" aria-label="搬家碼 QR code" ')}</div><p class="note">用新手機的相機掃描，點出現的連結就會開始搬（共 ${n} 樣食材）。搬完記得在新手機把 App 加到主畫面。</p><div class="btns"><button type="button" class="small ghost" id="mvCopy">複製搬家連結</button></div>`;
+  $('#mvCopy').addEventListener('click',async()=>{$('#mvCopy').textContent=await copyText(url)?'已複製，貼到新手機的瀏覽器打開':'無法複製'});
+});
+$('#mvShare').addEventListener('click',async()=>{
+  const f=new File([JSON.stringify(backupData(),null,1)],'冰箱拯救者備份-'+today()+'.json',{type:'application/json'});
+  if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f],title:'冰箱拯救者備份'});$('#mvOut').innerHTML='<p class="note">傳好後，在新手機打開 App，到「我的冰箱」最下面按「從備份還原」，選這個檔案。</p>'}catch(e){}}
+  else $('#bkdown').click();
+});
+// 新手機打開搬家連結
+(async()=>{
+  const m=location.hash.match(/^#move=([A-Za-z0-9_-]+)$/);if(!m)return;
+  history.replaceState(null,'',appUrl()+'#fridge');
+  let d;try{d=JSON.parse(await unzip(m[1]));if(d.app!=='fridge-saver')throw 0}catch{$('#addMsg').className='msg err';$('#addMsg').textContent='搬家連結讀不出來，可能沒有複製完整。請在舊手機重新產生一次。';return}
+  const n=(d.fs_items||[]).length,box=document.createElement('div');box.className='panel';box.style.cssText='border:3px solid var(--red);margin-bottom:16px';
+  box.innerHTML=`<h3>要把舊手機的資料搬過來嗎？</h3><p class="note">裡面有 ${n} 樣食材，還有熱量和照護紀錄。這支手機原本的資料會保留，兩邊合併在一起。</p><div class="btns"><button type="button" id="mvYes">搬過來</button><button type="button" class="ghost" id="mvNo">不要</button></div>`;
+  $('#v-fridge').prepend(box);box.scrollIntoView({block:'start'});
+  $('#mvYes').addEventListener('click',()=>{mergeBackup(d);box.innerHTML='<p class="msg">搬好了，重新載入中…</p>';setTimeout(()=>location.reload(),600)});
+  $('#mvNo').addEventListener('click',()=>box.remove());
+})();
 /* ---------- 分頁 ---------- */
 const VIEWS=['fridge','cook','menu','budget','diet','care'];
 function route(){const v=VIEWS.includes(location.hash.slice(1))?location.hash.slice(1):'fridge';$$('section.view').forEach(s=>s.classList.toggle('on',s.id==='v-'+v));$$('nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===v))}
