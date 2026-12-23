@@ -277,6 +277,8 @@ td input,td select{padding:6px 8px;min-height:38px}
           <label for="aimodel">模型</label>
           <select id="aimodel"></select>
           <p class="note" id="aihint"></p>
+          <p class="note" id="keywarn" style="color:var(--red)"></p>
+          <details class="quick" id="keyguide"><summary>怎麼拿金鑰？（一步一步教你）</summary><div id="keysteps"></div></details>
           <p class="note" id="aikeys"></p>
           <p class="note" id="aiusage" style="white-space:pre-line"></p>
           <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="aiauto" checked> 這家 AI 忙碌或額度用完時，自動改用其他有填金鑰的 AI</label>
@@ -593,6 +595,21 @@ const PROV={
   openai:{name:'OpenAI',ph:'sk-…',hint:'到 platform.openai.com 申請金鑰，按用量付費。',models:[['gpt-6.1-terra','GPT-6.1 Terra（快又省）'],['gpt-6.3-astra','GPT-6.3 Astra（最聰明）'],['gpt-6-luna','GPT-6 Luna（最便宜）']]}
 };
 const prov=()=>PROV[settings.prov]?settings.prov:'claude';
+// 拿金鑰的教學（依各家官方說明整理，2026 年 12 月）
+const KEY_GUIDE={
+  gemini:{free:'有免費額度，不用綁信用卡就能開始用。',
+    steps:['用電腦或手機打開 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>，用你的 Google 帳號登入。','第一次使用要同意服務條款。新帳號通常會自動建立一組金鑰。','沒有看到金鑰的話，按「Create API key」（建立 API 金鑰）。','按金鑰旁邊的複製按鈕，複製整串文字（開頭是 AIza）。','回到這裡，在上面「用哪一家的 AI」選 Google Gemini，把金鑰貼到「API 金鑰」欄位。'],
+    note:'免費額度每天有次數限制。依 Google 的條款，免費版送出的照片和文字可能會被 Google 用來改進產品，不想這樣的話可以在 AI Studio 開啟付費方案。'},
+  claude:{free:'要先儲值才能用，按用量付費。',
+    steps:['打開 <a href="https://platform.claude.com/" target="_blank" rel="noopener">platform.claude.com</a>（Claude Console），登入或註冊帳號。這和 claude.ai 的聊天訂閱是分開的。','到「Billing」（帳單）購買點數（credits）。','打開 <a href="https://platform.claude.com/keys/api-keys" target="_blank" rel="noopener">API keys 頁面</a>，按「Create key」，取個名字。如果先出現其他連線方式，選「Somewhere else」。','金鑰只會顯示一次，馬上複製整串（開頭是 sk-ant-）。','回到這裡，選 Anthropic Claude，把金鑰貼到「API 金鑰」欄位。'],
+    note:'Claude Pro 等聊天訂閱不包含 API 額度。'},
+  openai:{free:'要先儲值才能用（最少 5 美元），按用量付費。',
+    steps:['打開 <a href="https://platform.openai.com/" target="_blank" rel="noopener">platform.openai.com</a>，登入或註冊帳號。這和 ChatGPT 的訂閱是分開的。','到「Billing」（帳單）按「Add payment details」，加入付款方式並購買點數。','打開 <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">API keys 頁面</a>，按「Create new secret key」。','金鑰只會顯示一次，馬上複製整串（開頭是 sk-）。','回到這裡，選 OpenAI，把金鑰貼到「API 金鑰」欄位。'],
+    note:'ChatGPT Plus 等聊天訂閱不包含 API 額度。'}
+};
+const KEY_PREFIX={gemini:/^AIza/,claude:/^sk-ant-/,openai:/^sk-(?!ant-)/};
+function keyGuideHtml(p){const g=KEY_GUIDE[p];return `<p class="note"><b>${PROV[p].name}：</b>${g.free}</p><ol class="note" style="padding-left:1.4em;margin:6px 0">${g.steps.map(x=>`<li style="margin:4px 0">${x}</li>`).join('')}</ol><p class="note">${g.note}</p><p class="note">⚠️ 金鑰就像密碼：不要傳給別人、不要貼到群組或社群，也不要在別人的手機上填。如果不小心外流，到同一個頁面刪掉那組金鑰，再重新建立一組。</p><p class="note">不想申請金鑰？記錄熱量時可以用「用我手機上的 AI App 估」，直接用你手機上的 Gemini、ChatGPT 或 Claude App。</p>`}
+function checkKey(){const v=$('#apikey').value.trim(),p=prov();$('#keywarn').textContent=v&&!KEY_PREFIX[p].test(v)?`這組金鑰看起來不像 ${PROV[p].name} 的（${PROV[p].name} 的金鑰開頭通常是 ${PROV[p].ph.replace('…','')}）。請確認上面選的 AI 公司對不對，或重新複製一次整串。`:''}
 const keyOf=p=>(settings.keys||{})[p]||(p==='claude'?settings.key||'':'');
 const modelOf=p=>{const m=(settings.models||{})[p];return PROV[p].models.some(x=>x[0]===m)?m:PROV[p].models[0][0]};
 const curKey=()=>keyOf(prov());
@@ -1437,14 +1454,15 @@ function localKcal(t){
 function syncAiBox(){
   const P=PROV[prov()];$('#aibox').hidden=!$('#useai').checked;$('#aiprov').value=prov();
   $('#apikeylbl').textContent=`你的 ${P.name} API 金鑰`;$('#apikey').placeholder=P.ph;$('#apikey').value=curKey();
-  $('#aimodel').innerHTML=P.models.map(([v,l])=>`<option value="${v}">${l}</option>`).join('');$('#aimodel').value=curModel();$('#aihint').textContent=P.hint;
+  $('#aimodel').innerHTML=P.models.map(([v,l])=>`<option value="${v}">${l}</option>`).join('');$('#aimodel').value=curModel();$('#aihint').textContent=P.hint;$('#keysteps').innerHTML=keyGuideHtml(prov());if(!curKey())$('#keyguide').open=true;checkKey();
   $('#aikeys').textContent='已填金鑰：'+Object.keys(PROV).map(p=>PROV[p].name+(keyOf(p)?' ✓':' –')).join('　')+'。想填別家的金鑰，就在上面換成那一家再填，原本的金鑰會留著。';
 }
 const saveS=()=>ls.set('fs_settings',settings);
 $('#useai').checked=!!settings.useAi;syncAiBox();
 $('#useai').addEventListener('change',()=>{settings.useAi=$('#useai').checked;saveS();syncAiBox()});
 $('#aiprov').addEventListener('change',()=>{settings.prov=$('#aiprov').value;saveS();syncAiBox()});
-$('#apikey').addEventListener('change',()=>{settings.keys={...(settings.keys||{}),[prov()]:$('#apikey').value.trim()};saveS();syncAiBox()});
+$('#apikey').addEventListener('change',()=>{const v=$('#apikey').value.replace(/\s+/g,'');$('#apikey').value=v;settings.keys={...(settings.keys||{}),[prov()]:v};saveS();syncAiBox()});
+$('#apikey').addEventListener('input',checkKey);
 showUsage();$('#aiauto').checked=settings.autoSwitch!==false;$('#aiauto').addEventListener('change',()=>{settings.autoSwitch=$('#aiauto').checked;saveS()});
 $('#aimodel').addEventListener('change',()=>{settings.models={...(settings.models||{}),[prov()]:$('#aimodel').value};saveS()});
 const BK=['fs_items','fs_stats','fs_logs','fs_diet','fs_care','fs_clogs'];

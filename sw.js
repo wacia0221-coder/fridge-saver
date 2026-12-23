@@ -1,5 +1,5 @@
 // 讓 App 沒網路也能打開：先存下畫面檔案。AI 請求是直接送到 Anthropic，不經過這裡快取。
-const CACHE = "fridge-saver-v13";
+const CACHE = "fridge-saver-v14";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "images/fridge.webp", "data.js"];
 
 self.addEventListener("install", (e) => {
