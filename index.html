@@ -1473,9 +1473,20 @@ $('#bkdown').addEventListener('click',()=>{
 });
 $('#bkfile').addEventListener('change',async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
-  try{const d=JSON.parse(await f.text());if(d.app!=='fridge-saver')throw 0;BK.forEach(k=>{if(d[k]!=null)ls.set(k,d[k])});$('#bkmsg').className='msg';$('#bkmsg').textContent='還原完成，重新載入中…';setTimeout(()=>location.reload(),600)}
+  try{const d=JSON.parse(await f.text());if(d.app!=='fridge-saver')throw 0;
+    // 合併，不覆蓋：這台裝置上已經有的資料會留著，只補上備份裡沒有的
+    const byId=(a,b)=>{const m=new Map();for(const x of[...(a||[]),...(b||[])])if(x&&x.id&&!m.has(x.id))m.set(x.id,x);return[...m.values()]};
+    const cur=k=>ls.get(k,null);
+    if(d.fs_items)ls.set('fs_items',byId(cur('fs_items'),d.fs_items));
+    if(d.fs_logs){const l={...(cur('fs_logs')||{})};for(const[day,es]of Object.entries(d.fs_logs))l[day]=byId(l[day],es);ls.set('fs_logs',l)}
+    if(d.fs_stats){const a=cur('fs_stats')||{eaten:{},wasted:{}},b=d.fs_stats;const m=(x,y)=>{const r={...x};for(const[k,v]of Object.entries(y||{}))r[k]=Math.max(r[k]||0,v);return r};ls.set('fs_stats',{eaten:m(a.eaten,b.eaten),wasted:m(a.wasted,b.wasted)})}
+    if(d.fs_clogs)ls.set('fs_clogs',{...d.fs_clogs,...(cur('fs_clogs')||{})});
+    for(const k of['fs_diet','fs_care'])if(d[k]&&!(cur(k)&&Object.keys(cur(k)).length))ls.set(k,d[k]);
+    $('#bkmsg').className='msg';$('#bkmsg').textContent='還原完成（和這台裝置原本的資料合併），重新載入中…';setTimeout(()=>location.reload(),600)}
   catch{$('#bkmsg').className='msg err';$('#bkmsg').textContent='這不是冰箱拯救者的備份檔。'}
 });
+// 請瀏覽器不要自動清掉這個 App 的資料
+if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{});
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 /* ---------- 分頁 ---------- */
 const VIEWS=['fridge','cook','menu','budget','diet','care'];
