@@ -1069,7 +1069,7 @@ $('#dparse').addEventListener('click',()=>{const t=$('#dtext').value.trim();if(!
   // 打字、語音一律先查內建熱量表，不花 AI 額度；查不到的項目才讓使用者自己決定要不要用 AI 查
   const r=localKcal(t);if(aiOn()&&r.items.some(x=>x.guess||x.unknown))r.comment+='查不到或大約估的項目，可以按「用 AI 查這項」，只會送那一項給 AI。';
   showDReview(r);$('#dtext').value=''});
-const QUICK={'正餐':['白飯','滷肉飯','雞腿便當','炒飯','牛肉麵','水餃','燙青菜','滷蛋'],'早餐':['蛋餅','飯糰','吐司','蘿蔔糕','無糖豆漿','奶茶'],'夜市小吃':['香腸','糯米腸','大腸包小腸','鹹豬肉','雞排','鹽酥雞','蚵仔煎','臭豆腐','滷味','蔥油餅','胡椒餅','烤玉米','豬血糕','甜不辣','麵線','珍珠奶茶'],'點心水果':['豆花','剉冰','香蕉','蘋果','餅乾','洋芋片']};
+const QUICK={'正餐':['白飯','滷肉飯','雞腿便當','炒飯','牛肉麵','水餃','燙青菜','滷蛋'],'早餐':['蛋餅','飯糰','火腿蛋吐司','蘿蔔糕','皮蛋瘦肉粥','燒餅油條','小籠包','無糖豆漿','米漿','奶茶'],'夜市小吃':['香腸','糯米腸','大腸包小腸','鹹豬肉','雞排','鹽酥雞','蚵仔煎','臭豆腐','滷味','蔥油餅','胡椒餅','烤玉米','豬血糕','甜不辣','麵線','珍珠奶茶'],'點心水果':['豆花','剉冰','香蕉','蘋果','餅乾','洋芋片']};
 $('#dquick').innerHTML=Object.entries(QUICK).map(([k,v])=>`<div class="qk"><b>${k}</b>${v.map(x=>`<button type="button" class="btn small ghost" data-food="${x}">${x}</button>`).join('')}</div>`).join('');
 $('#dquick').addEventListener('click',e=>{const b=e.target.closest('[data-food]');if(!b)return;const t=$('#dtext');t.value=(t.value.trim()?t.value.trim().replace(/[、，,]$/,'')+'、':'')+b.dataset.food;});
 // 語音輸入：用瀏覽器內建的語音辨識（不用 AI、不用金鑰）
@@ -1398,19 +1398,23 @@ function localKcal(t){
     const um=s.match(/(\d+(?:\.\d+)?)\s*(ml|mL|ML|cc|CC|c\.c\.|毫升|公升|L|l|kg|KG|公斤|g|G|公克|克)/);
     if(um){const v=num(um[1]),u=um[2].toLowerCase();meas=/ml|cc|c\.c\.|毫升/.test(u)?{ml:v}:/公升|^l$/.test(u)?{ml:v*1000}:/kg|公斤/.test(u)?{g:v*1000}:{g:v};s=s.replace(um[0],'')}
     else{
-      const qm=s.match(/^(\d+(?:\.\d+)?|半|一|兩|二|三|四|五|六|七|八|九|十)\s*(碗|顆|個|片|份|杯|盤|根|支|條|塊|罐|包|球|串|瓶|匙|口)?/);
+      const U='碗|顆|個|片|份|杯|盤|根|支|條|塊|罐|包|球|串|瓶|匙|口|粒|尾|隻|盒';
+      // 中文數字後面一定要有單位，才不會把「三明治」當成 3 份「明治」
+      const qm=s.match(new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*(${U})?`))||s.match(new RegExp(`^(半|一|兩|二|三|四|五|六|七|八|九|十)\\s*(${U})`));
       if(qm&&qm[0]){q=QN[qm[1]]??num(qm[1]);cu=qm[2]||'';s=s.slice(qm[0].length)}
       else if(/半/.test(s))q=0.5;
       // 沒寫單位的大數字（例如「500無糖豆漿」）：飲料當 ml，其他當 g
       if(q>=20&&!cu){meas={big:q};q=1}
     }
     const big=/大杯|大碗|大份/.test(ch),small=/小杯|小碗|小份/.test(ch);
-    const fd=findFood(s)||findFood(s.replace(/^(大|小|中)(杯|碗|份)?/,''));
+    let fd=findFood(s)||findFood(s.replace(/^(大|小|中)(杯|碗|份)?/,''));
+    // 「炸杏鮑菇」不要套用一般的菇類熱量：有炸、酥但表上那項不是炸的，就改用炸物估算
+    if(fd&&/炸|酥/.test(s)&&!/炸|酥/.test(fd[0]+fd[1])&&![fd[0],...fd[1].split('|')].includes(s.trim()))fd=null;
     if(fd&&meas){const b=portionBase(fd);let amt;
       if(meas.big)amt=b.ml?{ml:meas.big}:{g:meas.big};else amt=meas;
       const have=amt.ml??amt.g,base=amt.ml!=null?(b.ml??b.g):(b.g??b.ml);q*=have/base;}
     if(fd&&!meas){if(big&&!/大/.test(fd[2]))q*=1.3;if(small&&!/小/.test(fd[2]))q*=0.7}else if(!fd){if(big)q*=1.3;if(small)q*=0.7}
-    if(fd&&cu&&!meas){const pm=fd[2].match(/^(\d+)\s*(\S)/);if(pm&&pm[2]===cu&&num(pm[1])>1)q/=num(pm[1])}
+    if(fd&&cu&&!meas){const pm=fd[2].match(/^(\d+(?:\.\d+)?|半)\s*(\S)/);const n=pm?(pm[1]==='半'?0.5:num(pm[1])):1;if(pm&&pm[2]===cu&&n!==1)q/=n}
     const fq=x=>String(Math.round(x*100)/100),qx=(x,u)=>Math.abs(x-1)<1e-9?u:`${fq(x)} × ${u}`;
     if(fd){
       q=Math.min(q,20);
