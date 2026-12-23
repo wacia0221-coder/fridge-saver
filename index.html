@@ -259,7 +259,11 @@ td input,td select{padding:6px 8px;min-height:38px}
         <div id="waste"></div>
       </div>
       <div class="panel">
-        <h3>設定</h3>
+        <h3>帳號</h3>
+        <p class="note" id="acctMsg">還沒登入：資料只存在這支手機。</p>
+        <div class="btns"><button type="button" class="small" id="acctIn">用 Google 登入</button><button type="button" class="small ghost" id="acctOut" hidden>登出</button></div>
+        <p class="note">登入後，食材、熱量和照護紀錄會存到你自己的帳號，換手機或用電腦登入同一個 Google 帳號就看得到。每個人只看得到自己的資料。</p>
+        <h3 style="margin-top:16px">設定</h3>
         <div class="row">
           <div><label for="cur">幣別</label><select id="cur"></select></div>
           <div><label for="region">物價地區</label><input id="region" value="台灣"></div>
@@ -488,7 +492,7 @@ const today=()=>ymd(new Date());
 const addDays=(n,base)=>{const d=base?parseD(base):new Date();d.setDate(d.getDate()+Math.round(n));return ymd(d)};
 const daysLeft=s=>s?Math.round((parseD(s)-parseD(today()))/864e5):null;
 const num=v=>{const n=parseFloat(v);return isFinite(n)?n:0};
-const ls={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+const ls={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}if(ls.hook)ls.hook(k)}};
 
 const CATS=['蔬菜','水果','肉類','海鮮','蛋奶','豆製品','主食','熟食剩菜','冷凍','調味料','其他'];
 const CATDAYS={蔬菜:5,水果:7,肉類:3,海鮮:2,蛋奶:10,豆製品:4,主食:5,熟食剩菜:3,冷凍:60,調味料:180,其他:7};
@@ -1498,6 +1502,54 @@ $('#bkfile').addEventListener('change',async e=>{
 if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{});
 if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 
+
+/* ---------- Google 帳號登入與雲端同步（Firebase） ---------- */
+const FB_CONFIG={apiKey:"AIzaSyCCjQb-f-emovj9xzdx6z5qq-YR_7yLJ1Y",authDomain:"fridge-saver-eb06d.firebaseapp.com",projectId:"fridge-saver-eb06d",storageBucket:"fridge-saver-eb06d.firebasestorage.app",messagingSenderId:"73086734577",appId:"1:73086734577:web:1a6336915daf71f4a35950"};
+const cloud={user:null,db:null,fs:null,auth:null,A:null,pushT:{},applying:false,unsub:null};
+function reloadState(){
+  items=ls.get('fs_items',[]);stats=ls.get('fs_stats',{eaten:{},wasted:{}});logs=ls.get('fs_logs',{});diet=ls.get('fs_diet',{});care=ls.get('fs_care',{});clogs=ls.get('fs_clogs',{});
+  try{render();renderDiet();fillGoal();fillCare();renderCare()}catch(e){console.warn(e)}
+}
+function acctUi(msg){const u=cloud.user;$('#acctIn').hidden=!!u;$('#acctOut').hidden=!u;
+  $('#acctMsg').textContent=msg||(u?`已登入：${u.displayName||''}（${u.email||''}），資料會自動同步。`:'還沒登入：資料只存在這支手機。');
+  $('#sync').textContent=u?'已登入，資料會自動同步到你的帳號':'資料存在這台裝置'}
+async function cloudLoad(){
+  if(cloud.fs)return cloud;
+  const [app,auth,fs]=await Promise.all([import('./vendor/firebase/firebase-app.js'),import('./vendor/firebase/firebase-auth.js'),import('./vendor/firebase/firebase-firestore.js')]);
+  const a=app.initializeApp(FB_CONFIG);cloud.A=auth;cloud.fs=fs;cloud.auth=auth.getAuth(a);
+  cloud.db=fs.initializeFirestore(a,{localCache:fs.persistentLocalCache()});
+  return cloud;
+}
+const docRef=k=>cloud.fs.doc(cloud.db,'users',cloud.user.uid,'state',k);
+function push(k){if(!cloud.user||cloud.applying||!BK.includes(k))return;clearTimeout(cloud.pushT[k]);
+  cloud.pushT[k]=setTimeout(async()=>{try{await cloud.fs.setDoc(docRef(k),{v:localStorage.getItem(k)||'null',t:Date.now(),dev:devId})}catch(e){acctUi('雲端同步失敗，資料先存在這支手機：'+(e.code||e.message))}},800)}
+const devId=ls.get('fs_dev',null)||(()=>{const v='d'+Math.random().toString(36).slice(2,10);localStorage.setItem('fs_dev',JSON.stringify(v));return v})();
+async function startSync(user){
+  cloud.user=user;localStorage.setItem('fs_cloud','true');acctUi('登入成功，正在同步…');
+  // 第一次在這支手機登入：雲端和手機的資料合併，兩邊都不會不見
+  const snap=await cloud.fs.getDocs(cloud.fs.collection(cloud.db,'users',user.uid,'state'));
+  const remote={app:'fridge-saver'};snap.forEach(d=>{try{remote[d.id]=JSON.parse(d.data().v)}catch{}});
+  cloud.applying=true;mergeBackup(remote);cloud.applying=false;
+  for(const k of BK)if(localStorage.getItem(k)!=null)await cloud.fs.setDoc(docRef(k),{v:localStorage.getItem(k),t:Date.now(),dev:devId}).catch(()=>{});
+  reloadState();acctUi();
+  // 之後：別的裝置改了就即時更新到這裡
+  cloud.unsub=cloud.fs.onSnapshot(cloud.fs.collection(cloud.db,'users',user.uid,'state'),qs=>{
+    let changed=false;cloud.applying=true;
+    qs.docChanges().forEach(ch=>{const d=ch.doc.data();if(ch.doc.metadata.hasPendingWrites||d.dev===devId)return;if(BK.includes(ch.doc.id)&&localStorage.getItem(ch.doc.id)!==d.v){localStorage.setItem(ch.doc.id,d.v);changed=true}});
+    cloud.applying=false;if(changed)reloadState();
+  },e=>acctUi('雲端同步中斷：'+(e.code||e.message)));
+}
+ls.hook=push;
+$('#acctIn').addEventListener('click',async()=>{
+  $('#acctIn').disabled=true;acctUi('正在打開 Google 登入…');
+  try{const c=await cloudLoad();if(!cloud.listening){cloud.listening=true;c.A.onAuthStateChanged(c.auth,u=>{if(u&&!cloud.user)startSync(u).catch(e=>acctUi('同步失敗：'+(e.code||e.message)))})}const prov=new c.A.GoogleAuthProvider();
+    try{await c.A.signInWithPopup(c.auth,prov)}catch(e){if(/popup-blocked|operation-not-supported/.test(e.code||''))await c.A.signInWithRedirect(c.auth,prov);else throw e}}
+  catch(e){acctUi(e.code==='auth/popup-closed-by-user'||e.code==='auth/cancelled-popup-request'?'登入取消了。':e.code==='auth/unauthorized-domain'?'登入失敗：這個網址還沒加到 Firebase 的「授權網域」。':e.code==='auth/operation-not-allowed'?'登入失敗：Firebase 還沒開啟 Google 登入。':/network|internal/.test(e.code||'')?'登入失敗：請檢查網路，或確認 Firebase 已開啟 Google 登入、並加好授權網域。':'登入失敗：'+(e.code||e.message))}
+  finally{$('#acctIn').disabled=false}
+});
+$('#acctOut').addEventListener('click',async()=>{if(cloud.unsub)cloud.unsub();cloud.unsub=null;await cloud.A.signOut(cloud.auth);cloud.user=null;localStorage.setItem('fs_cloud','false');acctUi('已登出。這支手機上的資料還在，之後再登入會自動合併。')});
+// 曾經登入過：開 App 時自動接上
+if(ls.get('fs_cloud',false))cloudLoad().then(c=>{cloud.listening=true;return c}).then(c=>c.A.onAuthStateChanged(c.auth,u=>{if(u&&!cloud.user)startSync(u).catch(e=>acctUi('同步失敗：'+(e.code||e.message)))})).catch(()=>{});
 /* ---------- 搬家碼：把資料壓縮放進網址，再做成 QR code ---------- */
 const b64u={enc:u8=>{let s='';for(let i=0;i<u8.length;i+=8192)s+=String.fromCharCode(...u8.subarray(i,i+8192));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')},
   dec:t=>{const s=atob(t.replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(s,c=>c.charCodeAt(0))}};
